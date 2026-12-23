@@ -1,0 +1,152 @@
+-- AgroHub - esquema de base de datos PostgreSQL
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS usuario (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  nombre text NOT NULL,
+  cuit varchar(13) NOT NULL UNIQUE,
+  fecha_inicio_actividad date,
+  rol text NOT NULL CHECK (rol IN ('ADMIN','JEFE','OFICINISTA','ENCARGADO','OPERARIO')),
+  foto_perfil text,
+  password text NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cliente (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  nombre text NOT NULL,
+  cuit varchar(13) NOT NULL UNIQUE,
+  posicion_fiscal text,
+  localidad text,
+  direccion text,
+  telefono text,
+  email text,
+  grupo_economico boolean NOT NULL DEFAULT false
+);
+
+CREATE TABLE IF NOT EXISTS proveedor (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  nombre text NOT NULL,
+  cuit varchar(13) NOT NULL UNIQUE,
+  localidad text,
+  direccion text,
+  telefono text,
+  email text,
+  deudas numeric(14,2) NOT NULL DEFAULT 0,
+  registro_pagos jsonb NOT NULL DEFAULT '[]'
+);
+
+CREATE TABLE IF NOT EXISTS equipo (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  nombre text NOT NULL,
+  patente text UNIQUE,
+  consumo numeric(10,2)
+);
+
+CREATE TABLE IF NOT EXISTS tipo_aplicacion (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  nombre text NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS cultivo (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  nombre text NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS estado_orden (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  nombre text NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS estado_compra (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  nombre text NOT NULL UNIQUE
+);
+
+CREATE TABLE IF NOT EXISTS sesion (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  usuario_id int NOT NULL REFERENCES usuario,
+  fecha_inicio timestamptz NOT NULL DEFAULT now(),
+  fecha_fin timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS producto (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  nombre text NOT NULL UNIQUE,
+  unidad_medida text
+);
+
+CREATE TABLE IF NOT EXISTS estado_cultivo (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  cultivo_id int NOT NULL REFERENCES cultivo,
+  nombre text NOT NULL,
+  UNIQUE (cultivo_id, nombre)
+);
+
+CREATE TABLE IF NOT EXISTS orden (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  creada_por_id int NOT NULL REFERENCES usuario,
+  aceptada_por_id int REFERENCES usuario,
+  cliente_id int NOT NULL REFERENCES cliente,
+  tipo_aplicacion_id int NOT NULL REFERENCES tipo_aplicacion,
+  cultivo_id int NOT NULL REFERENCES cultivo,
+  estado_orden_id int NOT NULL REFERENCES estado_orden,
+  equipo_id int NOT NULL REFERENCES equipo,
+  hectareas numeric(10,2) NOT NULL CHECK (hectareas > 0),
+  fecha_aplicacion date NOT NULL,
+  ubicacion text
+);
+
+CREATE TABLE IF NOT EXISTS detalle_orden (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  orden_id int NOT NULL REFERENCES orden ON DELETE CASCADE,
+  producto_id int NOT NULL REFERENCES producto,
+  dosis numeric(10,3),
+  precio_por_hectarea numeric(12,2),
+  subtotal numeric(14,2)
+);
+
+CREATE TABLE IF NOT EXISTS cobro (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  orden_id int NOT NULL REFERENCES orden,
+  fecha date NOT NULL DEFAULT current_date,
+  monto numeric(14,2) NOT NULL CHECK (monto > 0)
+);
+
+CREATE TABLE IF NOT EXISTS compra (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  proveedor_id int NOT NULL REFERENCES proveedor,
+  usuario_id int NOT NULL REFERENCES usuario,
+  estado_compra_id int NOT NULL REFERENCES estado_compra,
+  monto_total numeric(14,2) NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS detalle_compra (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  compra_id int NOT NULL REFERENCES compra ON DELETE CASCADE,
+  producto_comprado text NOT NULL,
+  cantidad numeric(12,2) NOT NULL CHECK (cantidad > 0),
+  precio_unitario numeric(12,2),
+  subtotal numeric(14,2)
+);
+
+INSERT INTO estado_orden (nombre)
+VALUES ('Borrador'), ('Enviada'), ('Devuelta'), ('Aceptada')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO estado_compra (nombre)
+VALUES ('Pendiente'), ('Aprobada'), ('Pagada'), ('Cancelada')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO tipo_aplicacion (nombre)
+VALUES ('Herbicida'), ('Graminicida'), ('Insecticida'), ('Fungicida'), ('Fertilizante')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO cultivo (nombre)
+VALUES ('Barbecho'), ('Soja'), ('Maíz'), ('Trigo'), ('Otro')
+ON CONFLICT DO NOTHING;
+
+CREATE UNIQUE INDEX IF NOT EXISTS sesion_activa_unica
+  ON sesion (usuario_id)
+  WHERE fecha_fin IS NULL;
+
+COMMIT;

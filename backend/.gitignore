@@ -1,3 +1,23 @@
+# Dependencies
+node_modules/
 
-# NestJS Observe key pair
+# Build outputs
+dist/
+coverage/
+*.tsbuildinfo
+
+# Environment variables
 .env
+.env.*
+!.env.example
+
+# Generated Prisma client
+/src/generated/prisma/
+
+# Logs
+*.log
+
+# OS and editor files
+.DS_Store
+.idea/
+.vscode/*

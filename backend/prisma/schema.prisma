@@ -1,0 +1,174 @@
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["partialIndexes"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model cliente {
+  id              Int     @id @default(autoincrement())
+  nombre          String
+  cuit            String  @unique @db.VarChar(13)
+  posicion_fiscal String?
+  localidad       String?
+  direccion       String?
+  telefono        String?
+  email           String?
+  grupo_economico Boolean @default(false)
+  orden           orden[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model cobro {
+  id       Int      @id @default(autoincrement())
+  orden_id Int
+  fecha    DateTime @default(dbgenerated("CURRENT_DATE")) @db.Date
+  monto    Decimal  @db.Decimal(14, 2)
+  orden    orden    @relation(fields: [orden_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model compra {
+  id               Int              @id @default(autoincrement())
+  proveedor_id     Int
+  usuario_id       Int
+  estado_compra_id Int
+  monto_total      Decimal          @default(0) @db.Decimal(14, 2)
+  estado_compra    estado_compra    @relation(fields: [estado_compra_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  proveedor        proveedor        @relation(fields: [proveedor_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  usuario          usuario          @relation(fields: [usuario_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  detalle_compra   detalle_compra[]
+}
+
+model cultivo {
+  id             Int              @id @default(autoincrement())
+  nombre         String           @unique
+  estado_cultivo estado_cultivo[]
+  orden          orden[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model detalle_compra {
+  id                Int      @id @default(autoincrement())
+  compra_id         Int
+  producto_comprado String
+  cantidad          Decimal  @db.Decimal(12, 2)
+  precio_unitario   Decimal? @db.Decimal(12, 2)
+  subtotal          Decimal? @db.Decimal(14, 2)
+  compra            compra   @relation(fields: [compra_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+}
+
+model detalle_orden {
+  id                  Int      @id @default(autoincrement())
+  orden_id            Int
+  producto_id         Int
+  dosis               Decimal? @db.Decimal(10, 3)
+  precio_por_hectarea Decimal? @db.Decimal(12, 2)
+  subtotal            Decimal? @db.Decimal(14, 2)
+  orden               orden    @relation(fields: [orden_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  producto            producto @relation(fields: [producto_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model equipo {
+  id      Int      @id @default(autoincrement())
+  nombre  String
+  patente String?  @unique
+  consumo Decimal? @db.Decimal(10, 2)
+  orden   orden[]
+}
+
+model estado_compra {
+  id     Int      @id @default(autoincrement())
+  nombre String   @unique
+  compra compra[]
+}
+
+model estado_cultivo {
+  id         Int     @id @default(autoincrement())
+  cultivo_id Int
+  nombre     String
+  cultivo    cultivo @relation(fields: [cultivo_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([cultivo_id, nombre])
+}
+
+model estado_orden {
+  id     Int     @id @default(autoincrement())
+  nombre String  @unique
+  orden  orden[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model orden {
+  id                                     Int             @id @default(autoincrement())
+  creada_por_id                          Int
+  aceptada_por_id                        Int?
+  cliente_id                             Int
+  tipo_aplicacion_id                     Int
+  cultivo_id                             Int
+  estado_orden_id                        Int
+  equipo_id                              Int
+  hectareas                              Decimal         @db.Decimal(10, 2)
+  fecha_aplicacion                       DateTime        @db.Date
+  ubicacion                              String?
+  cobro                                  cobro[]
+  detalle_orden                          detalle_orden[]
+  usuario_orden_aceptada_por_idTousuario usuario?        @relation("orden_aceptada_por_idTousuario", fields: [aceptada_por_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  cliente                                cliente         @relation(fields: [cliente_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  usuario_orden_creada_por_idTousuario   usuario         @relation("orden_creada_por_idTousuario", fields: [creada_por_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  cultivo                                cultivo         @relation(fields: [cultivo_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  equipo                                 equipo          @relation(fields: [equipo_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  estado_orden                           estado_orden    @relation(fields: [estado_orden_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  tipo_aplicacion                        tipo_aplicacion @relation(fields: [tipo_aplicacion_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model producto {
+  id            Int             @id @default(autoincrement())
+  nombre        String          @unique
+  unidad_medida String?
+  detalle_orden detalle_orden[]
+}
+
+model proveedor {
+  id             Int      @id @default(autoincrement())
+  nombre         String
+  cuit           String   @unique @db.VarChar(13)
+  localidad      String?
+  direccion      String?
+  telefono       String?
+  email          String?
+  deudas         Decimal  @default(0) @db.Decimal(14, 2)
+  registro_pagos Json     @default("[]")
+  compra         compra[]
+}
+
+model sesion {
+  id           Int       @id @default(autoincrement())
+  usuario_id   Int       @unique(map: "sesion_activa_unica", where: raw("(fecha_fin IS NULL)"))
+  fecha_inicio DateTime  @default(now()) @db.Timestamptz(6)
+  fecha_fin    DateTime? @db.Timestamptz(6)
+  usuario      usuario   @relation(fields: [usuario_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model tipo_aplicacion {
+  id     Int     @id @default(autoincrement())
+  nombre String  @unique
+  orden  orden[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model usuario {
+  id                                   Int       @id @default(autoincrement())
+  nombre                               String
+  cuit                                 String    @unique @db.VarChar(13)
+  fecha_inicio_actividad               DateTime? @db.Date
+  rol                                  String
+  foto_perfil                          String?
+  password                             String
+  compra                               compra[]
+  orden_orden_aceptada_por_idTousuario orden[]   @relation("orden_aceptada_por_idTousuario")
+  orden_orden_creada_por_idTousuario   orden[]   @relation("orden_creada_por_idTousuario")
+  sesion                               sesion?
+}
