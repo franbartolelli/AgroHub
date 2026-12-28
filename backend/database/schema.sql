@@ -8,7 +8,12 @@ CREATE TABLE IF NOT EXISTS usuario (
   fecha_inicio_actividad date,
   rol text NOT NULL CHECK (rol IN ('ADMIN','JEFE','OFICINISTA','ENCARGADO','OPERARIO')),
   foto_perfil text,
-  password text NOT NULL
+  password text NOT NULL,
+  activo boolean NOT NULL DEFAULT true,
+  creado_por_id int REFERENCES usuario,
+  modificado_por_id int REFERENCES usuario,
+  creado_en timestamptz NOT NULL DEFAULT now(),
+  modificado_en timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE IF NOT EXISTS cliente (
@@ -64,9 +69,20 @@ CREATE TABLE IF NOT EXISTS estado_compra (
 
 CREATE TABLE IF NOT EXISTS sesion (
   id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  usuario_id int NOT NULL REFERENCES usuario,
+  usuario_id int NOT NULL REFERENCES usuario ON DELETE CASCADE,
+  token_hash text NOT NULL UNIQUE,
   fecha_inicio timestamptz NOT NULL DEFAULT now(),
   fecha_fin timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS auditoria (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  actor_id int REFERENCES usuario ON DELETE SET NULL,
+  afectado_id int REFERENCES usuario ON DELETE SET NULL,
+  accion text NOT NULL,
+  resultado text NOT NULL,
+  detalle jsonb NOT NULL DEFAULT '{}',
+  fecha timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE IF NOT EXISTS producto (
@@ -87,13 +103,19 @@ CREATE TABLE IF NOT EXISTS orden (
   creada_por_id int NOT NULL REFERENCES usuario,
   aceptada_por_id int REFERENCES usuario,
   cliente_id int NOT NULL REFERENCES cliente,
+  cliente_nombre text,
   tipo_aplicacion_id int NOT NULL REFERENCES tipo_aplicacion,
   cultivo_id int NOT NULL REFERENCES cultivo,
   estado_orden_id int NOT NULL REFERENCES estado_orden,
   equipo_id int NOT NULL REFERENCES equipo,
   hectareas numeric(10,2) NOT NULL CHECK (hectareas > 0),
   fecha_aplicacion date NOT NULL,
-  ubicacion text
+  ubicacion text,
+  tipo_cultivo text,
+  categoria_aplicacion text,
+  productos text,
+  riesgo_aledano text,
+  tipo_trabajo text
 );
 
 CREATE TABLE IF NOT EXISTS detalle_orden (
@@ -144,9 +166,5 @@ ON CONFLICT DO NOTHING;
 INSERT INTO cultivo (nombre)
 VALUES ('Barbecho'), ('Soja'), ('Maíz'), ('Trigo'), ('Otro')
 ON CONFLICT DO NOTHING;
-
-CREATE UNIQUE INDEX IF NOT EXISTS sesion_activa_unica
-  ON sesion (usuario_id)
-  WHERE fecha_fin IS NULL;
 
 COMMIT;
