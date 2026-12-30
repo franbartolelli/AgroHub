@@ -12,11 +12,15 @@ import type { AuthenticatedUser } from '../users/users.service.js';
 export interface CreateWorkOrderDto {
   cliente: string;
   operadorId: number;
-  tipoAplicacion: string;
+  tipoAplicacion?: string;
+  tipoTrabajo?: string;
   cultivo: string;
   hectareas: number;
   ubicacion?: string;
   observaciones?: string;
+  variedadSemilla?: string | null;
+  fertilizacionSemilla?: 'SIN_FERTILIZACION' | 'SIMPLE' | 'DOBLE' | null;
+  kgFertilizanteHa?: number | null;
   equipoId?: null;
 }
 
@@ -52,6 +56,15 @@ const TIPOS_APLICACION = [
   'Fertilizante',
   'Fin de ciclo',
 ];
+const TIPOS_TRABAJO = [
+  'Siembra aérea',
+  'Siembra terrestre',
+  'Pulverización aérea',
+  'Pulverización terrestre',
+  'Subsolado',
+];
+const TIPOS_SIEMBRA = ['Siembra aérea', 'Siembra terrestre'];
+const FERTILIZACIONES_SEMILLA = ['SIN_FERTILIZACION', 'SIMPLE', 'DOBLE'];
 
 @Injectable()
 export class WorkOrdersService {
@@ -66,6 +79,7 @@ export class WorkOrdersService {
       where: { estado: 'REVISION' },
       include: {
         usuario_operador: { select: { id: true, nombre: true } },
+        usuario_revisor: { select: { id: true, nombre: true } },
         equipo: { select: { nombre: true } },
       },
       orderBy: [{ creada_en: 'asc' }, { id: 'asc' }],
@@ -136,6 +150,7 @@ export class WorkOrdersService {
       },
       include: {
         usuario_operador: { select: { id: true, nombre: true } },
+        usuario_revisor: { select: { id: true, nombre: true } },
         equipo: { select: { nombre: true } },
       },
       orderBy: [{ creada_en: 'desc' }, { id: 'desc' }],
@@ -171,10 +186,14 @@ export class WorkOrdersService {
       'cliente',
       'operadorId',
       'tipoAplicacion',
+      'tipoTrabajo',
       'cultivo',
       'hectareas',
       'ubicacion',
       'observaciones',
+      'variedadSemilla',
+      'fertilizacionSemilla',
+      'kgFertilizanteHa',
       'equipoId',
     ], user.id);
     this.validateCreate(dto);
@@ -204,11 +223,19 @@ export class WorkOrdersService {
         creada_por_id: user.id,
         operador_id: operator.id,
         cliente: dto.cliente.trim(),
-        tipo_aplicacion: dto.tipoAplicacion,
+        tipo_aplicacion: dto.tipoAplicacion ?? 'Sin especificar',
+        tipo_trabajo: dto.tipoTrabajo ?? null,
         cultivo: dto.cultivo,
         hectareas: dto.hectareas,
         ubicacion: this.optionalText(dto.ubicacion),
         observaciones: this.optionalText(dto.observaciones),
+        variedad_semilla: this.optionalText(dto.variedadSemilla),
+        fertilizacion_semilla: TIPOS_SIEMBRA.includes(dto.tipoTrabajo ?? '')
+          ? dto.fertilizacionSemilla ?? 'SIN_FERTILIZACION'
+          : null,
+        kg_fertilizante_ha: TIPOS_SIEMBRA.includes(dto.tipoTrabajo ?? '') && dto.fertilizacionSemilla !== 'SIN_FERTILIZACION'
+          ? dto.kgFertilizanteHa ?? null
+          : null,
         estado: 'REVISION',
       },
       select: { id: true, estado: true },
@@ -260,6 +287,7 @@ export class WorkOrdersService {
       },
       include: {
         usuario_operador: { select: { id: true, nombre: true } },
+        usuario_revisor: { select: { id: true, nombre: true } },
         equipo: { select: { nombre: true } },
       },
     });
@@ -278,10 +306,57 @@ export class WorkOrdersService {
     if (!Number.isInteger(dto.operadorId) || dto.operadorId <= 0) {
       throw new BadRequestException('Seleccione un operador válido');
     }
-    this.validateApplication(dto.tipoAplicacion);
+    if (!TIPOS_SIEMBRA.includes(dto.tipoTrabajo ?? '')) {
+      if (!dto.tipoAplicacion) {
+        throw new BadRequestException('Seleccione el tipo de aplicación');
+      }
+      this.validateApplication(dto.tipoAplicacion);
+    }
+    if (!dto.tipoTrabajo) {
+      throw new BadRequestException('Seleccione la aplicaciÃ³n o el trabajo realizado');
+    }
+    this.validateSeedDetails(dto);
     this.validateHectares(dto.hectareas);
     this.validateText(dto.ubicacion, 'La ubicación', 500);
     this.validateText(dto.observaciones, 'Las observaciones', 2000);
+  }
+
+  private validateSeedDetails(dto: CreateWorkOrderDto) {
+    if (dto.tipoTrabajo !== undefined && !TIPOS_TRABAJO.includes(dto.tipoTrabajo)) {
+      throw new BadRequestException('Tipo de trabajo inválido');
+    }
+    if (
+      dto.variedadSemilla !== undefined &&
+      dto.variedadSemilla !== null &&
+      (typeof dto.variedadSemilla !== 'string' || dto.variedadSemilla.length > 150)
+    ) {
+      throw new BadRequestException('La variedad de semilla no puede superar 150 caracteres');
+    }
+    if (
+      dto.fertilizacionSemilla !== undefined &&
+      dto.fertilizacionSemilla !== null &&
+      !FERTILIZACIONES_SEMILLA.includes(dto.fertilizacionSemilla)
+    ) {
+      throw new BadRequestException('Seleccione un tipo de fertilización válido');
+    }
+    if (
+      dto.kgFertilizanteHa !== undefined &&
+      dto.kgFertilizanteHa !== null &&
+      (!Number.isFinite(dto.kgFertilizanteHa) || dto.kgFertilizanteHa <= 0 || dto.kgFertilizanteHa > 999999)
+    ) {
+      throw new BadRequestException('Los kg de fertilizante por hectárea deben ser mayores a cero');
+    }
+    if (!TIPOS_SIEMBRA.includes(dto.tipoTrabajo ?? '')) {
+      if (dto.variedadSemilla || dto.fertilizacionSemilla || dto.kgFertilizanteHa != null) {
+        throw new BadRequestException('Los datos de semilla y fertilización solo corresponden a trabajos de siembra');
+      }
+    } else if (
+      dto.kgFertilizanteHa != null &&
+      dto.fertilizacionSemilla !== 'SIMPLE' &&
+      dto.fertilizacionSemilla !== 'DOBLE'
+    ) {
+      throw new BadRequestException('Indique fertilización simple o doble para cargar kg por hectárea');
+    }
   }
 
   private parseDateFilter(value: string | undefined, field: string): Date | undefined {
@@ -305,15 +380,12 @@ export class WorkOrdersService {
   }
 
   private operatorScope(user: AuthenticatedUser) {
-    if (user.rol === 'JEFE') {
+    if (user.rol === 'JEFE' || user.rol === 'OFICINISTA') {
       return {
         activo: true,
-        rol: { in: ['OPERARIO', 'ENCARGADO'] },
-        creado_por_id: user.id,
+        perfil_eliminado: false,
+        rol: { notIn: ['ADMIN', 'OFICINISTA'] },
       };
-    }
-    if (user.rol === 'OFICINISTA') {
-      return { activo: true, rol: { in: ['OPERARIO', 'ENCARGADO'] } };
     }
     return { id: user.id, activo: true };
   }
@@ -409,18 +481,29 @@ export class WorkOrdersService {
     observaciones: string | null;
     precio_por_hectarea: unknown;
     estado: string;
+    tipo_trabajo: string | null;
+    variedad_semilla: string | null;
+    fertilizacion_semilla: string | null;
+    kg_fertilizante_ha: unknown;
     usuario_operador: { id: number; nombre: string };
+    usuario_revisor: { id: number; nombre: string } | null;
     equipo: { nombre: string } | null;
   }) {
     return {
       id: order.id,
       cliente: order.cliente,
       operador: order.usuario_operador.nombre,
+      realizada_por: order.usuario_operador.nombre,
+      revisada_por: order.usuario_revisor?.nombre ?? null,
       tipo_aplicacion: order.tipo_aplicacion,
+      tipo_trabajo: order.tipo_trabajo,
       cultivo: order.cultivo,
       hectareas: order.hectareas,
       ubicacion: order.ubicacion,
       observaciones: order.observaciones,
+      variedad_semilla: order.variedad_semilla,
+      fertilizacion_semilla: order.fertilizacion_semilla,
+      kg_fertilizante_ha: order.kg_fertilizante_ha,
       precio_por_hectarea: order.precio_por_hectarea,
       equipo: order.equipo?.nombre ?? null,
       estado: order.estado,

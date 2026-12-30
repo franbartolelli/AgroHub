@@ -76,6 +76,20 @@ export class ClientsService {
     });
   }
 
+  async findOptions(token: string | undefined) {
+    await this.usersService.requireRoles(token, [
+      'JEFE',
+      'OFICINISTA',
+      'ENCARGADO',
+      'OPERARIO',
+    ]);
+    return this.prisma.cliente.findMany({
+      where: { cuit: { not: '00-00000000-0' } },
+      select: { id: true, nombre: true },
+      orderBy: [{ nombre: 'asc' }, { id: 'asc' }],
+    });
+  }
+
   async findOne(token: string | undefined, id: number) {
     await this.usersService.requireRoles(token, ['JEFE', 'OFICINISTA']);
     const client = await this.prisma.cliente.findUnique({
@@ -88,7 +102,7 @@ export class ClientsService {
 
   async create(token: string | undefined, dto: ClientDto) {
     const user = await this.usersService.requireRoles(token, ['JEFE', 'OFICINISTA']);
-    const client = this.normalizeClient(dto);
+    const client = this.normalizeClient(dto, true);
     await this.ensureUniqueCuits(client);
 
     try {
@@ -186,7 +200,7 @@ export class ClientsService {
     return { deleted: true, id };
   }
 
-  private normalizeClient(dto: ClientDto): NormalizedClient {
+  private normalizeClient(dto: ClientDto, requirePhone = false): NormalizedClient {
     if (!dto || typeof dto !== 'object' || Array.isArray(dto)) {
       throw new BadRequestException('Los datos del cliente son obligatorios');
     }
@@ -215,8 +229,8 @@ export class ClientsService {
       return {
         nombre: this.requiredText(associate.nombre, 'El nombre del asociado', 200),
         cuit: this.validateCuit(associate.cuit),
-        direccion: this.requiredText(associate.direccion, 'La dirección del asociado', 300),
-        localidad: this.requiredText(associate.localidad, 'La localidad del asociado', 120),
+        direccion: this.optionalText(associate.direccion, 'La dirección del asociado', 300) ?? '',
+        localidad: this.optionalText(associate.localidad, 'La localidad del asociado', 120) ?? '',
         telefono: this.requiredText(associate.telefono, 'El teléfono del asociado', 50),
       };
     });
@@ -239,7 +253,9 @@ export class ClientsService {
       posicion_fiscal: this.optionalText(dto.posicionFiscal, 'La posición fiscal', 120),
       localidad: this.optionalText(dto.localidad, 'La localidad', 120),
       direccion: this.optionalText(dto.direccion, 'La dirección', 300),
-      telefono: this.optionalText(dto.telefono, 'El teléfono', 50),
+      telefono: requirePhone
+        ? this.requiredText(dto.telefono, 'El teléfono del cliente', 50)
+        : this.optionalText(dto.telefono, 'El teléfono', 50),
       email,
       grupo_economico: group,
       asociados: normalizedAssociates,
@@ -275,7 +291,7 @@ export class ClientsService {
     return value.trim();
   }
 
-  private requiredText(value: string, label: string, maxLength: number) {
+  private requiredText(value: string | null | undefined, label: string, maxLength: number) {
     if (typeof value !== 'string' || !value.trim() || value.length > maxLength) {
       throw new BadRequestException(`${label} es obligatorio y no puede superar ${maxLength} caracteres`);
     }

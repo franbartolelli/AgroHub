@@ -130,7 +130,7 @@ model orden {
   aceptada_por_id                        Int?
   cliente_id                             Int
   cliente_nombre                         String?
-  tipo_aplicacion_id                     Int
+  tipo_aplicacion_id                     Int?
   cultivo_id                             Int
   estado_orden_id                        Int
   equipo_id                              Int
@@ -142,6 +142,9 @@ model orden {
   productos                              String?
   riesgo_aledano                         String?
   tipo_trabajo                           String?
+  variedad_semilla                       String?
+  fertilizacion_semilla                  String?
+  kg_fertilizante_ha                     Decimal?        @db.Decimal(10, 2)
   cobro                                  cobro[]
   detalle_orden                          detalle_orden[]
   usuario_orden_aceptada_por_idTousuario usuario?        @relation("orden_aceptada_por_idTousuario", fields: [aceptada_por_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -150,7 +153,7 @@ model orden {
   cultivo                                cultivo         @relation(fields: [cultivo_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   equipo                                 equipo          @relation(fields: [equipo_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   estado_orden                           estado_orden    @relation(fields: [estado_orden_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  tipo_aplicacion                        tipo_aplicacion @relation(fields: [tipo_aplicacion_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  tipo_aplicacion                        tipo_aplicacion? @relation(fields: [tipo_aplicacion_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   orden_trabajo                          orden_trabajo?
 }
 
@@ -163,10 +166,14 @@ model orden_trabajo {
   equipo_id            Int?
   cliente              String
   tipo_aplicacion      String
+  tipo_trabajo         String?
   cultivo              String
   hectareas            Decimal   @db.Decimal(10, 2)
   ubicacion            String?
   observaciones        String?
+  variedad_semilla     String?
+  fertilizacion_semilla String?
+  kg_fertilizante_ha   Decimal?  @db.Decimal(10, 2)
   precio_por_hectarea Decimal?  @db.Decimal(12, 2)
   estado               String    @default("REVISION")
   creada_en            DateTime  @default(now()) @db.Timestamptz(6)

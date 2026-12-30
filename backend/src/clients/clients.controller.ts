@@ -31,6 +31,12 @@ export class ClientsController {
     return this.clientsService.findAll(authorization, name);
   }
 
+  @Get('opciones')
+  @Roles('JEFE', 'OFICINISTA', 'ENCARGADO', 'OPERARIO')
+  findOptions(@Headers('authorization') authorization: string | undefined) {
+    return this.clientsService.findOptions(authorization);
+  }
+
   @Get(':id')
   findOne(
     @Param('id', ParseIntPipe) id: number,

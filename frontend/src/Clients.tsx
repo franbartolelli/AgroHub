@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
+import DropdownSelect from './DropdownSelect'
 
 type Associate = {
   nombre: string
@@ -269,10 +270,10 @@ export default function Clients({ token }: { token: string }) {
         ) : (
           <div className="client-list">
             {filteredClients.map((client) => (
+              <div className="client-list-entry" key={client.id}>
               <button
                 className={selected?.id === client.id ? 'client-list-item active' : 'client-list-item'}
                 type="button"
-                key={client.id}
                 onClick={() => void selectClient(client.id)}
               >
                 <span className="client-list-copy">
@@ -281,56 +282,18 @@ export default function Clients({ token }: { token: string }) {
                 </span>
                 {client.grupo_economico && <span className="role">Grupo económico</span>}
               </button>
+              {selected?.id === client.id && (
+                <ClientDetailsPanel
+                  client={selected}
+                  onEdit={startEdit}
+                  onDelete={() => void removeClient()}
+                />
+              )}
+              </div>
             ))}
           </div>
         )}
       </section>
-
-      {selected && (
-        <section className="panel client-details-panel">
-            <div className="table-toolbar client-details-toolbar">
-              <div>
-                <span className="eyebrow">Ficha del cliente</span>
-                <h2>{selected.nombre}</h2>
-              </div>
-              <div className="client-detail-actions">
-                <button className="button" type="button" onClick={startEdit}>Modificar</button>
-                <button className="button danger" type="button" onClick={() => void removeClient()}>Eliminar</button>
-              </div>
-            </div>
-            <dl className="client-details">
-              <div><dt>CUIT</dt><dd>{selected.cuit}</dd></div>
-              <div><dt>Posición fiscal</dt><dd>{selected.posicion_fiscal || '—'}</dd></div>
-              <div><dt>Localidad</dt><dd>{selected.localidad || '—'}</dd></div>
-              <div><dt>Dirección</dt><dd>{selected.direccion || '—'}</dd></div>
-              <div><dt>Teléfono</dt><dd>{selected.telefono || '—'}</dd></div>
-              <div><dt>Email</dt><dd>{selected.email || '—'}</dd></div>
-              <div>
-                <dt>Grupo económico</dt>
-                <dd>{selected.grupo_economico ? 'Sí' : 'No'}</dd>
-              </div>
-            </dl>
-            {selected.grupo_economico && (
-              <section className="client-associates-details">
-                <h3>Empresas asociadas</h3>
-                {selected.cliente_asociado.length === 0 ? (
-                  <p className="muted">No hay empresas asociadas registradas.</p>
-                ) : (
-                  <div className="associate-list">
-                    {selected.cliente_asociado.map((associate) => (
-                      <article className="associate-card" key={`${associate.cuit}-${associate.nombre}`}>
-                        <strong>{associate.nombre}</strong>
-                        <span>CUIT: {associate.cuit}</span>
-                        <span>{associate.direccion}, {associate.localidad}</span>
-                        <span>Teléfono: {associate.telefono}</span>
-                      </article>
-                    ))}
-                  </div>
-                )}
-              </section>
-            )}
-        </section>
-      )}
 
       {modalOpen && (
         <div
@@ -350,7 +313,7 @@ export default function Clients({ token }: { token: string }) {
             </div>
             <form className="modal-form" onSubmit={saveClient}>
               <label>
-                Nombre
+                <span>Nombre <span className="required-marker" aria-hidden="true">*</span></span>
                 <input
                   value={form.nombre}
                   onChange={(event) => setForm({ ...form, nombre: event.target.value })}
@@ -359,7 +322,7 @@ export default function Clients({ token }: { token: string }) {
                 />
               </label>
               <label>
-                CUIT
+                <span>CUIT <span className="required-marker" aria-hidden="true">*</span></span>
                 <input
                   value={form.cuit}
                   onChange={(event) => setForm({ ...form, cuit: formatCuit(event.target.value) })}
@@ -371,10 +334,16 @@ export default function Clients({ token }: { token: string }) {
               </label>
               <label>
                 Posición fiscal
-                <input
+                <DropdownSelect
                   value={form.posicionFiscal}
-                  onChange={(event) => setForm({ ...form, posicionFiscal: event.target.value })}
-                  maxLength={120}
+                  onChange={(posicionFiscal) => setForm({ ...form, posicionFiscal })}
+                  placeholder="Seleccionar"
+                  options={[
+                    { value: 'Monotributista', label: 'Monotributista' },
+                    { value: 'Consumidor final', label: 'Consumidor final' },
+                    { value: 'Responsable inscripto', label: 'Responsable inscripto' },
+                    { value: 'Exento', label: 'Exento' },
+                  ]}
                 />
               </label>
               <label>
@@ -394,11 +363,12 @@ export default function Clients({ token }: { token: string }) {
                 />
               </label>
               <label>
-                Teléfono
+                <span>Teléfono{!editingId && <> <span className="required-marker" aria-hidden="true">*</span></>}</span>
                 <input
                   value={form.telefono}
                   onChange={(event) => setForm({ ...form, telefono: event.target.value })}
                   maxLength={50}
+                  required={!editingId}
                 />
               </label>
               <label className="client-form-wide">
@@ -459,7 +429,7 @@ export default function Clients({ token }: { token: string }) {
                       <legend>Asociado {index + 1}</legend>
                       <div className="associate-form-grid">
                         <label>
-                          Nombre
+                          <span>Nombre <span className="required-marker" aria-hidden="true">*</span></span>
                           <input
                             value={associate.nombre}
                             onChange={(event) => setAssociate(index, 'nombre', event.target.value)}
@@ -468,7 +438,7 @@ export default function Clients({ token }: { token: string }) {
                           />
                         </label>
                         <label>
-                          CUIT
+                          <span>CUIT <span className="required-marker" aria-hidden="true">*</span></span>
                           <input
                             value={associate.cuit}
                             onChange={(event) => setAssociate(index, 'cuit', event.target.value)}
@@ -484,7 +454,6 @@ export default function Clients({ token }: { token: string }) {
                             value={associate.direccion}
                             onChange={(event) => setAssociate(index, 'direccion', event.target.value)}
                             maxLength={300}
-                            required
                           />
                         </label>
                         <label>
@@ -493,11 +462,10 @@ export default function Clients({ token }: { token: string }) {
                             value={associate.localidad}
                             onChange={(event) => setAssociate(index, 'localidad', event.target.value)}
                             maxLength={120}
-                            required
                           />
                         </label>
                         <label>
-                          Teléfono
+                          <span>Teléfono <span className="required-marker" aria-hidden="true">*</span></span>
                           <input
                             value={associate.telefono}
                             onChange={(event) => setAssociate(index, 'telefono', event.target.value)}
@@ -536,5 +504,64 @@ export default function Clients({ token }: { token: string }) {
         </div>
       )}
     </main>
+  )
+}
+
+function ClientDetailsPanel({
+  client,
+  onEdit,
+  onDelete,
+}: {
+  client: Client
+  onEdit: () => void
+  onDelete: () => void
+}) {
+  return (
+    <section className="panel client-details-panel">
+      <div className="table-toolbar client-details-toolbar">
+        <div>
+          <span className="eyebrow">Ficha del cliente</span>
+          <h2>{client.nombre}</h2>
+        </div>
+        <div className="client-detail-actions">
+          <button className="button" type="button" onClick={onEdit}>Modificar</button>
+          <button className="button danger" type="button" onClick={onDelete}>Eliminar</button>
+        </div>
+      </div>
+      <dl className="client-details">
+        <div><dt>CUIT</dt><dd>{client.cuit}</dd></div>
+        <div><dt>Posición fiscal</dt><dd>{client.posicion_fiscal || '—'}</dd></div>
+        <div><dt>Localidad</dt><dd>{client.localidad || '—'}</dd></div>
+        <div><dt>Dirección</dt><dd>{client.direccion || '—'}</dd></div>
+        <div><dt>Teléfono</dt><dd>{client.telefono || '—'}</dd></div>
+        <div><dt>Email</dt><dd>{client.email || '—'}</dd></div>
+        <div>
+          <dt>Grupo económico</dt>
+          <dd>{client.grupo_economico ? 'Sí' : 'No'}</dd>
+        </div>
+      </dl>
+      {client.grupo_economico && (
+        <section className="client-associates-details">
+          <h3>Empresas asociadas</h3>
+          {client.cliente_asociado.length === 0 ? (
+            <p className="muted">No hay empresas asociadas registradas.</p>
+          ) : (
+            <div className="associate-list">
+              {client.cliente_asociado.map((associate) => (
+                <article className="associate-card" key={`${associate.cuit}-${associate.nombre}`}>
+                  <strong>{associate.nombre}</strong>
+                  <span>CUIT: {associate.cuit}</span>
+                  <span>
+                    {associate.direccion || '—'}
+                    {associate.localidad ? `, ${associate.localidad}` : ''}
+                  </span>
+                  <span>Teléfono: {associate.telefono}</span>
+                </article>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+    </section>
   )
 }

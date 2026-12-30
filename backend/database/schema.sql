@@ -140,7 +140,7 @@ CREATE TABLE IF NOT EXISTS orden (
   aceptada_por_id int REFERENCES usuario,
   cliente_id int NOT NULL REFERENCES cliente,
   cliente_nombre text,
-  tipo_aplicacion_id int NOT NULL REFERENCES tipo_aplicacion,
+  tipo_aplicacion_id int REFERENCES tipo_aplicacion,
   cultivo_id int NOT NULL REFERENCES cultivo,
   estado_orden_id int NOT NULL REFERENCES estado_orden,
   equipo_id int NOT NULL REFERENCES equipo,
@@ -151,8 +151,16 @@ CREATE TABLE IF NOT EXISTS orden (
   categoria_aplicacion text,
   productos text,
   riesgo_aledano text,
-  tipo_trabajo text
+  tipo_trabajo text,
+  variedad_semilla text,
+  fertilizacion_semilla text CHECK (fertilizacion_semilla IN ('SIN_FERTILIZACION', 'SIMPLE', 'DOBLE')),
+  kg_fertilizante_ha numeric(10,2) CHECK (kg_fertilizante_ha > 0)
 );
+
+ALTER TABLE orden ALTER COLUMN tipo_aplicacion_id DROP NOT NULL;
+ALTER TABLE orden ADD COLUMN IF NOT EXISTS variedad_semilla text;
+ALTER TABLE orden ADD COLUMN IF NOT EXISTS fertilizacion_semilla text;
+ALTER TABLE orden ADD COLUMN IF NOT EXISTS kg_fertilizante_ha numeric(10,2);
 
 CREATE TABLE IF NOT EXISTS orden_trabajo (
   id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -163,16 +171,25 @@ CREATE TABLE IF NOT EXISTS orden_trabajo (
   equipo_id int REFERENCES equipo ON DELETE SET NULL,
   cliente text NOT NULL,
   tipo_aplicacion text NOT NULL,
+  tipo_trabajo text,
   cultivo text NOT NULL,
   hectareas numeric(10,2) NOT NULL CHECK (hectareas > 0),
   ubicacion text,
   observaciones text,
+  variedad_semilla text,
+  fertilizacion_semilla text CHECK (fertilizacion_semilla IN ('SIN_FERTILIZACION', 'SIMPLE', 'DOBLE')),
+  kg_fertilizante_ha numeric(10,2) CHECK (kg_fertilizante_ha > 0),
   precio_por_hectarea numeric(12,2) CHECK (precio_por_hectarea >= 0),
   estado text NOT NULL DEFAULT 'REVISION'
     CHECK (estado IN ('REVISION', 'ACEPTADA', 'RECHAZADA')),
   creada_en timestamptz NOT NULL DEFAULT now(),
   actualizada_en timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE orden_trabajo ADD COLUMN IF NOT EXISTS tipo_trabajo text;
+ALTER TABLE orden_trabajo ADD COLUMN IF NOT EXISTS variedad_semilla text;
+ALTER TABLE orden_trabajo ADD COLUMN IF NOT EXISTS fertilizacion_semilla text;
+ALTER TABLE orden_trabajo ADD COLUMN IF NOT EXISTS kg_fertilizante_ha numeric(10,2);
 
 CREATE INDEX IF NOT EXISTS orden_trabajo_estado_creada_idx
   ON orden_trabajo (estado, creada_en);

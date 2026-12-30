@@ -358,6 +358,9 @@ export class UsersService implements OnModuleInit {
     if (!dto.password) {
       throw new BadRequestException('La contraseña es obligatoria');
     }
+    if (dto.password.length > 1024) {
+      throw new UnauthorizedException('Usuario o contraseña incorrectos');
+    }
 
     const usuario = await this.prisma.usuario.findFirst({
       where: {

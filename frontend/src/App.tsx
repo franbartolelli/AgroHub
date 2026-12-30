@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { ChangeEvent, FormEvent } from 'react'
 import './App.css'
 import Campaigns from './Campaigns'
+import ClientAutocomplete from './ClientAutocomplete'
 import Clients from './Clients'
 import Crops from './Crops'
 import DropdownSelect from './DropdownSelect'
@@ -47,6 +48,15 @@ function formatCuit(value: string): string {
   if (digits.length <= 2) return digits
   if (digits.length <= 10) return `${digits.slice(0, 2)}-${digits.slice(2)}`
   return `${digits.slice(0, 2)}-${digits.slice(2, 10)}-${digits.slice(10)}`
+}
+
+function isRestrictedAerialWork(value: string | null): boolean {
+  const normalized = (value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLocaleLowerCase('es-AR')
+  return normalized === 'pulverizacion aerea' || normalized === 'siembra aerea'
 }
 
 async function readError(response: Response) {
@@ -274,7 +284,11 @@ type Trabajo = {
   productos: string | null
   riesgo_aledano: string | null
   tipo_trabajo: string | null
+  variedad_semilla: string | null
+  fertilizacion_semilla: 'SIN_FERTILIZACION' | 'SIMPLE' | 'DOBLE' | null
+  kg_fertilizante_ha: string | number | null
   estado_orden: { nombre: string }
+  usuario_orden_aceptada_por_idTousuario: { id: number; nombre: string } | null
 }
 
 type TrabajoForm = {
@@ -286,6 +300,9 @@ type TrabajoForm = {
   productos: string
   riesgoAledano: string
   tipoTrabajo: string
+  variedadSemilla: string
+  fertilizacionSemilla: 'SIN_FERTILIZACION' | 'SIMPLE' | 'DOBLE'
+  kgFertilizanteHa: string
 }
 
 const CATEGORIAS = [
@@ -308,6 +325,12 @@ const TIPOS_TRABAJO = [
   'Pulverización terrestre',
   'Subsolado',
 ]
+const TIPOS_SIEMBRA = ['Siembra terrestre', 'Siembra aérea']
+const OPCIONES_FERTILIZACION = [
+  { value: 'SIN_FERTILIZACION', label: 'Sin fertilización' },
+  { value: 'SIMPLE', label: 'Fertilización simple' },
+  { value: 'DOBLE', label: 'Fertilización doble' },
+] as const
 
 const EMPTY_TRABAJO: TrabajoForm = {
   cliente: '',
@@ -317,7 +340,10 @@ const EMPTY_TRABAJO: TrabajoForm = {
   ubicacion: '',
   productos: 'Entrega en campo',
   riesgoAledano: 'No especificado',
-  tipoTrabajo: 'Siembra terrestre',
+  tipoTrabajo: '',
+  variedadSemilla: '',
+  fertilizacionSemilla: 'SIN_FERTILIZACION',
+  kgFertilizanteHa: '',
 }
 
 function WorkJobs({
@@ -341,6 +367,7 @@ function WorkJobs({
   const [tab, setTab] = useState<'pendientes' | 'realizados' | 'todos'>('pendientes')
   const [usuariosActivos, setUsuariosActivos] = useState<Usuario[]>([])
   const [cultivos, setCultivos] = useState<Array<{ id: number; nombre: string }>>([])
+  const [clientes, setClientes] = useState<Array<{ id: number; nombre: string }>>([])
   const [section, setSection] = useState<
     'dashboard' | 'trabajos' | 'usuarios' | 'ordenes' | 'clientes' | 'campanias' | 'cultivos' | 'crear-orden'
   >(
@@ -402,6 +429,26 @@ function WorkJobs({
   }, [token])
 
   useEffect(() => {
+    let active = true
+    async function loadClientes() {
+      try {
+        const response = await fetch('/api/clientes/opciones', {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        if (!response.ok) throw new Error(await readError(response))
+        const options = await response.json() as Array<{ id: number; nombre: string }>
+        if (active) setClientes(options)
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : 'No se pudieron cargar los clientes')
+      }
+    }
+    void loadClientes()
+    return () => {
+      active = false
+    }
+  }, [token])
+
+  useEffect(() => {
     if (usuario?.rol !== 'JEFE') return
     async function loadPersonal() {
       try {
@@ -450,19 +497,40 @@ function WorkJobs({
       productos: item.productos ?? 'Entrega en campo',
       riesgoAledano: item.riesgo_aledano ?? 'No especificado',
       tipoTrabajo: item.tipo_trabajo ?? 'Siembra terrestre',
+      variedadSemilla: item.variedad_semilla ?? '',
+      fertilizacionSemilla: item.fertilizacion_semilla ?? 'SIN_FERTILIZACION',
+      kgFertilizanteHa: item.kg_fertilizante_ha == null ? '' : String(item.kg_fertilizante_ha),
     })
     setError('')
   }
 
   async function saveTrabajo(event: FormEvent) {
     event.preventDefault()
-    if (!form.categoriaAplicacion) {
+    if (!form.tipoTrabajo) {
+      setError('Seleccione el tipo de trabajo')
+      return
+    }
+    if (
+      !TIPOS_SIEMBRA.includes(form.tipoTrabajo) &&
+      !form.categoriaAplicacion
+    ) {
       setError('Seleccione una categoría de aplicación')
       return
     }
     setSaving(true)
     setError('')
-    const payload = { ...form, has: Number(form.has) }
+    const isSowing = TIPOS_SIEMBRA.includes(form.tipoTrabajo)
+    const payload = {
+      ...form,
+      has: Number(form.has),
+      categoriaAplicacion: isSowing ? null : form.categoriaAplicacion,
+      variedadSemilla: isSowing ? form.variedadSemilla.trim() || null : null,
+      fertilizacionSemilla: isSowing ? form.fertilizacionSemilla : null,
+      kgFertilizanteHa:
+        isSowing && form.fertilizacionSemilla !== 'SIN_FERTILIZACION' && form.kgFertilizanteHa
+          ? Number(form.kgFertilizanteHa)
+          : null,
+    }
     try {
       const response = await fetch(
         editingId ? `/api/trabajos/${editingId}` : '/api/trabajos',
@@ -517,7 +585,10 @@ function WorkJobs({
     }
   }
 
-  const filtered = trabajos.filter((item) => {
+  const visibleTrabajos = usuario?.rol === 'OPERARIO'
+    ? trabajos.filter((item) => !isRestrictedAerialWork(item.tipo_trabajo))
+    : trabajos
+  const filtered = visibleTrabajos.filter((item) => {
     const realizado = item.estado_orden.nombre === 'Realizado'
     if (tab === 'pendientes') return !realizado
     if (tab === 'realizados') return realizado
@@ -737,10 +808,28 @@ function WorkJobs({
                       <dl>
                         <div><dt>Hectáreas</dt><dd>{item.hectareas}</dd></div>
                         <div><dt>Cultivo</dt><dd>{item.tipo_cultivo}</dd></div>
-                        <div><dt>Aplicación</dt><dd>{item.categoria_aplicacion}</dd></div>
+                        <div><dt>Aplicación</dt><dd>{item.categoria_aplicacion || '—'}</dd></div>
+                        {TIPOS_SIEMBRA.includes(item.tipo_trabajo ?? '') && (
+                          <>
+                            <div><dt>Variedad de semilla</dt><dd>{item.variedad_semilla || '—'}</dd></div>
+                            <div>
+                              <dt>Fertilización</dt>
+                              <dd>{OPCIONES_FERTILIZACION.find((option) => option.value === item.fertilizacion_semilla)?.label ?? 'Sin fertilización'}</dd>
+                            </div>
+                            {item.fertilizacion_semilla !== 'SIN_FERTILIZACION' && item.kg_fertilizante_ha != null && (
+                              <div><dt>Kg fertilizante/ha</dt><dd>{item.kg_fertilizante_ha}</dd></div>
+                            )}
+                          </>
+                        )}
                         <div><dt>Ubicación</dt><dd>{item.ubicacion || '—'}</dd></div>
                         <div><dt>Productos</dt><dd>{item.productos}</dd></div>
                         <div><dt>Riesgo</dt><dd>{item.riesgo_aledano}</dd></div>
+                        {item.estado_orden.nombre === 'Realizado' && (
+                          <div>
+                            <dt>Realizado por:</dt>
+                            <dd>{item.usuario_orden_aceptada_por_idTousuario?.nombre || 'No registrado'}</dd>
+                          </div>
+                        )}
                       </dl>
                       <div className="job-actions">
                         {item.estado_orden.nombre !== 'Realizado' ? (
@@ -767,6 +856,7 @@ function WorkJobs({
       {(section === 'ordenes' || section === 'crear-orden') && (
         <WorkOrders
           token={token}
+          role={usuario?.rol ?? ''}
           canReview={Boolean(canReviewOrders)}
         />
       )}
@@ -786,16 +876,13 @@ function WorkJobs({
               <button className="modal-close" type="button" onClick={startCreate} aria-label="Cerrar">×</button>
             </div>
             <form className="modal-form" onSubmit={saveTrabajo}>
+              <ClientAutocomplete
+                clients={clientes}
+                value={form.cliente}
+                onChange={(cliente) => setForm({ ...form, cliente })}
+              />
               <label>
-                Cliente
-                <input
-                  value={form.cliente}
-                  onChange={(event) => setForm({ ...form, cliente: event.target.value })}
-                  required
-                />
-              </label>
-              <label>
-                Hectáreas
+                <span>Hectáreas <span className="required-marker" aria-hidden="true">*</span></span>
                 <input
                   type="number"
                   min="0.01"
@@ -813,16 +900,21 @@ function WorkJobs({
                   onChange={(tipoCultivo) => setForm({ ...form, tipoCultivo })}
                 />
               </label>
-              <label>
-                Aplicación
-                <DropdownSelect
-                  value={form.categoriaAplicacion}
-                  onChange={(categoriaAplicacion) => setForm({ ...form, categoriaAplicacion })}
-                  required
-                  placeholder="Seleccionar"
-                  options={CATEGORIAS.map((value) => ({ value, label: value }))}
-                />
-              </label>
+              {!TIPOS_SIEMBRA.includes(form.tipoTrabajo) && (
+                <label>
+                  <span>
+                    Tipo de aplicación
+                    <span className="required-marker" aria-hidden="true"> *</span>
+                  </span>
+                  <DropdownSelect
+                    value={form.categoriaAplicacion}
+                    onChange={(categoriaAplicacion) => setForm({ ...form, categoriaAplicacion })}
+                    required
+                    placeholder="Seleccionar"
+                    options={CATEGORIAS.map((value) => ({ value, label: value }))}
+                  />
+                </label>
+              )}
               <label>
                 Ubicación
                 <input
@@ -856,10 +948,62 @@ function WorkJobs({
                 Tipo de trabajo
                 <DropdownSelect
                   value={form.tipoTrabajo}
+                  placeholder="Seleccionar tipo de trabajo"
+                  required
                   options={TIPOS_TRABAJO.map((value) => ({ value, label: value }))}
-                  onChange={(tipoTrabajo) => setForm({ ...form, tipoTrabajo })}
+                  onChange={(tipoTrabajo) => setForm({
+                    ...form,
+                    tipoTrabajo,
+                    categoriaAplicacion: TIPOS_SIEMBRA.includes(tipoTrabajo) ? '' : form.categoriaAplicacion,
+                  })}
                 />
               </label>
+              {TIPOS_SIEMBRA.includes(form.tipoTrabajo) && (
+                <section className="seed-details-form">
+                  <label>
+                    Variedad de semilla
+                    <input
+                      value={form.variedadSemilla}
+                      onChange={(event) => setForm({ ...form, variedadSemilla: event.target.value })}
+                      maxLength={150}
+                      placeholder="Indicar variedad"
+                    />
+                  </label>
+                  <div className="fertilization-control">
+                    <span>Fertilización</span>
+                    <div className="client-toggle-buttons" role="group" aria-label="Tipo de fertilización">
+                      {OPCIONES_FERTILIZACION.map((option) => (
+                        <button
+                          key={option.value}
+                          className={form.fertilizacionSemilla === option.value ? 'client-toggle active' : 'client-toggle'}
+                          type="button"
+                          aria-pressed={form.fertilizacionSemilla === option.value}
+                          onClick={() => setForm({
+                            ...form,
+                            fertilizacionSemilla: option.value,
+                            ...(option.value === 'SIN_FERTILIZACION' ? { kgFertilizanteHa: '' } : {}),
+                          })}
+                        >
+                          {option.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  {form.fertilizacionSemilla !== 'SIN_FERTILIZACION' && (
+                    <label>
+                      Kg de fertilizante por hectárea
+                      <input
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        value={form.kgFertilizanteHa}
+                        onChange={(event) => setForm({ ...form, kgFertilizanteHa: event.target.value })}
+                        placeholder="Kg/ha"
+                      />
+                    </label>
+                  )}
+                </section>
+              )}
               <div className="form-actions">
                 <button className="button secondary" type="button" onClick={startCreate}>Cancelar</button>
                 <button className="button primary" type="submit" disabled={saving}>
@@ -1351,7 +1495,7 @@ function UserAdmin({
                 />
               </label>
               <label>
-                CUIT
+                <span>CUIT <span className="required-marker" aria-hidden="true">*</span></span>
                 <input
                   value={form.cuit}
                   onChange={(event) => setForm({ ...form, cuit: formatCuit(event.target.value) })}

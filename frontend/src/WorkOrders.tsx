@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import ClientAutocomplete from './ClientAutocomplete'
 import DropdownSelect from './DropdownSelect'
 
 type WorkOrder = {
@@ -6,7 +7,13 @@ type WorkOrder = {
   fecha?: string
   cliente: string
   operador: string
+  realizada_por: string
+  revisada_por: string | null
   tipo_aplicacion: string
+  tipo_trabajo: string | null
+  variedad_semilla: string | null
+  fertilizacion_semilla: 'SIN_FERTILIZACION' | 'SIMPLE' | 'DOBLE' | null
+  kg_fertilizante_ha: string | number | null
   cultivo: string
   hectareas: string | number
   ubicacion: string | null
@@ -20,6 +27,10 @@ type WorkOrderForm = {
   cliente: string
   operadorId: string
   tipoAplicacion: string
+  tipoTrabajo: string
+  variedadSemilla: string
+  fertilizacionSemilla: 'SIN_FERTILIZACION' | 'SIMPLE' | 'DOBLE'
+  kgFertilizanteHa: string
   cultivo: string
   hectareas: string
   ubicacion: string
@@ -55,11 +66,23 @@ const APLICACIONES = [
   'Fertilizante',
   'Fin de ciclo',
 ]
+const TIPOS_TRABAJO = [
+  'Siembra aérea',
+  'Siembra terrestre',
+  'Pulverización aérea',
+  'Pulverización terrestre',
+  'Subsolado',
+]
+const TIPOS_SIEMBRA = ['Siembra aérea', 'Siembra terrestre']
 
 const EMPTY_FORM: WorkOrderForm = {
   cliente: '',
   operadorId: '',
   tipoAplicacion: APLICACIONES[0],
+  tipoTrabajo: '',
+  variedadSemilla: '',
+  fertilizacionSemilla: 'SIN_FERTILIZACION',
+  kgFertilizanteHa: '',
   cultivo: '',
   hectareas: '',
   ubicacion: '',
@@ -249,6 +272,10 @@ function formFromOrder(order: WorkOrder): WorkOrderForm {
     cliente: order.cliente,
     operadorId: '',
     tipoAplicacion: order.tipo_aplicacion,
+    tipoTrabajo: order.tipo_trabajo ?? '',
+    variedadSemilla: order.variedad_semilla ?? '',
+    fertilizacionSemilla: order.fertilizacion_semilla ?? 'SIN_FERTILIZACION',
+    kgFertilizanteHa: order.kg_fertilizante_ha == null ? '' : String(order.kg_fertilizante_ha),
     cultivo: order.cultivo,
     hectareas: String(order.hectareas),
     ubicacion: order.ubicacion ?? '',
@@ -260,15 +287,18 @@ function formFromOrder(order: WorkOrder): WorkOrderForm {
 
 export default function WorkOrders({
   token,
+  role,
   canReview,
 }: {
   token: string
+  role: string
   canReview: boolean
 }) {
   const [form, setForm] = useState<WorkOrderForm>(EMPTY_FORM)
   const [operators, setOperators] = useState<OperatorOption[]>([])
   const [campaigns, setCampaigns] = useState<CampaignOption[]>([])
   const [crops, setCrops] = useState<CropOption[]>([])
+  const [clients, setClients] = useState<Array<{ id: number; nombre: string }>>([])
   const [pending, setPending] = useState<WorkOrder[]>([])
   const [history, setHistory] = useState<WorkOrder[]>([])
   const [reviewForms, setReviewForms] = useState<Record<number, WorkOrderForm>>({})
@@ -383,6 +413,26 @@ export default function WorkOrders({
     if (canReview) void loadCampaigns()
   }, [canReview, loadCampaigns, loadCrops, loadPending, loadOperators])
 
+  useEffect(() => {
+    let active = true
+    async function loadClients() {
+      try {
+        const response = await fetch('/api/clientes/opciones', {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        if (!response.ok) throw new Error(await responseError(response))
+        const options = await response.json() as Array<{ id: number; nombre: string }>
+        if (active) setClients(options)
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : 'No se pudieron cargar los clientes')
+      }
+    }
+    void loadClients()
+    return () => {
+      active = false
+    }
+  }, [token])
+
   async function createOrder(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!form.operadorId) {
@@ -402,10 +452,17 @@ export default function WorkOrders({
         body: JSON.stringify({
           cliente: form.cliente,
           operadorId: Number(form.operadorId),
-          tipoAplicacion: form.tipoAplicacion,
+          ...(TIPOS_SIEMBRA.includes(form.tipoTrabajo) ? {} : { tipoAplicacion: form.tipoAplicacion }),
+          tipoTrabajo: form.tipoTrabajo,
           cultivo: form.cultivo,
           hectareas: Number(form.hectareas),
           ubicacion: form.ubicacion,
+          variedadSemilla: TIPOS_SIEMBRA.includes(form.tipoTrabajo) ? form.variedadSemilla : null,
+          fertilizacionSemilla: TIPOS_SIEMBRA.includes(form.tipoTrabajo) ? form.fertilizacionSemilla : null,
+          kgFertilizanteHa:
+            TIPOS_SIEMBRA.includes(form.tipoTrabajo) && form.fertilizacionSemilla !== 'SIN_FERTILIZACION' && form.kgFertilizanteHa !== ''
+              ? Number(form.kgFertilizanteHa)
+              : null,
           observaciones: form.observaciones,
           equipoId: null,
         }),
@@ -452,7 +509,7 @@ export default function WorkOrders({
         },
         body: JSON.stringify({
           cliente: review.cliente,
-          tipoAplicacion: review.tipoAplicacion,
+          ...(!TIPOS_SIEMBRA.includes(review.tipoTrabajo) ? { tipoAplicacion: review.tipoAplicacion } : {}),
           cultivo: review.cultivo,
           hectareas: Number(review.hectareas),
           ubicacion: review.ubicacion,
@@ -490,17 +547,13 @@ export default function WorkOrders({
         {error && <div className="alert" role="alert">{error}</div>}
         {message && <div className="success-message" role="status">{message}</div>}
         <form className="work-order-form" onSubmit={createOrder}>
+          <ClientAutocomplete
+            clients={clients}
+            value={form.cliente}
+            onChange={(cliente) => setForm({ ...form, cliente })}
+          />
           <label>
-            Cliente
-            <input
-              value={form.cliente}
-              onChange={(event) => setForm({ ...form, cliente: event.target.value })}
-              maxLength={200}
-              required
-            />
-          </label>
-          <label>
-            Operador que realizó el trabajo
+            Realizada por:
             <DropdownSelect
               value={form.operadorId}
               onChange={(operadorId) => setForm({ ...form, operadorId })}
@@ -512,14 +565,62 @@ export default function WorkOrders({
               }))}
             />
           </label>
+          {!TIPOS_SIEMBRA.includes(form.tipoTrabajo) && (
+            <label>
+              Tipo de aplicación
+              <DropdownSelect
+                value={form.tipoAplicacion}
+                onChange={(tipoAplicacion) => setForm({ ...form, tipoAplicacion })}
+                options={APLICACIONES.map((item) => ({ value: item, label: item }))}
+              />
+            </label>
+          )}
           <label>
-            Tipo de aplicación
+            Aplicación
             <DropdownSelect
-              value={form.tipoAplicacion}
-              onChange={(tipoAplicacion) => setForm({ ...form, tipoAplicacion })}
-              options={APLICACIONES.map((item) => ({ value: item, label: item }))}
+              value={form.tipoTrabajo}
+              onChange={(tipoTrabajo) => setForm({ ...form, tipoTrabajo, variedadSemilla: '', fertilizacionSemilla: 'SIN_FERTILIZACION', kgFertilizanteHa: '' })}
+              required
+              placeholder="Seleccionar trabajo"
+              options={TIPOS_TRABAJO
+                .filter((item) => !['OPERARIO', 'ENCARGADO'].includes(role) || (item !== TIPOS_TRABAJO[0] && item !== TIPOS_TRABAJO[2]))
+                .map((item) => ({ value: item, label: item }))}
             />
           </label>
+          {TIPOS_SIEMBRA.includes(form.tipoTrabajo) && (
+            <>
+              <label>
+                Variedad de semilla
+                <input value={form.variedadSemilla} onChange={(event) => setForm({ ...form, variedadSemilla: event.target.value })} maxLength={150} />
+              </label>
+              <div className="fertilization-control">
+                Fertilización de semilla
+                <div className="client-toggle-buttons">
+                  {([
+                    ['SIN_FERTILIZACION', 'Sin fertilización'],
+                    ['SIMPLE', 'Fertilización simple'],
+                    ['DOBLE', 'Fertilización doble'],
+                  ] as const).map(([value, label]) => (
+                    <button
+                      className={form.fertilizacionSemilla === value ? 'client-toggle active' : 'client-toggle'}
+                      type="button"
+                      key={value}
+                      aria-pressed={form.fertilizacionSemilla === value}
+                      onClick={() => setForm({ ...form, fertilizacionSemilla: value, kgFertilizanteHa: value === 'SIN_FERTILIZACION' ? '' : form.kgFertilizanteHa })}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {form.fertilizacionSemilla !== 'SIN_FERTILIZACION' && (
+                <label>
+                  Kg/ha
+                  <input type="number" min="0.01" step="0.01" value={form.kgFertilizanteHa} onChange={(event) => setForm({ ...form, kgFertilizanteHa: event.target.value })} />
+                </label>
+              )}
+            </>
+          )}
           <label>
             Cultivo
             <DropdownSelect
@@ -623,23 +724,36 @@ export default function WorkOrders({
                           <strong>Orden #{order.id}</strong>
                           <span className="status pending">En revisión</span>
                         </div>
+                        <ClientAutocomplete
+                          clients={clients}
+                          value={review.cliente}
+                          onChange={(cliente) => changeReview(order, 'cliente', cliente)}
+                        />
                         <label>
-                          Cliente
-                          <input value={review.cliente} onChange={(event) => changeReview(order, 'cliente', event.target.value)} />
-                        </label>
-                        <label>
-                          Operador que realizó el trabajo
+                          Realizada por:
                           <input value={order.operador} readOnly />
                         </label>
+                        <div className="work-order-readonly-details">
+                          <strong>Trabajo realizado:</strong> {order.tipo_trabajo || 'Sin especificar'}
+                          {TIPOS_SIEMBRA.includes(order.tipo_trabajo ?? '') && (
+                            <>
+                              <div><strong>Variedad de semilla:</strong> {order.variedad_semilla || '—'}</div>
+                              <div><strong>Fertilización:</strong> {order.fertilizacion_semilla === 'SIN_FERTILIZACION' ? 'Sin fertilización' : order.fertilizacion_semilla === 'SIMPLE' ? 'Fertilización simple' : order.fertilizacion_semilla === 'DOBLE' ? 'Fertilización doble' : '—'}</div>
+                              {order.fertilizacion_semilla && order.fertilizacion_semilla !== 'SIN_FERTILIZACION' && <div><strong>Kg/ha:</strong> {order.kg_fertilizante_ha ?? '—'}</div>}
+                            </>
+                          )}
+                        </div>
                         <div className="work-order-review-grid">
-                          <label>
-                            Tipo de aplicación
-                            <DropdownSelect
-                              value={review.tipoAplicacion}
-                              onChange={(tipoAplicacion) => changeReview(order, 'tipoAplicacion', tipoAplicacion)}
-                              options={APLICACIONES.map((item) => ({ value: item, label: item }))}
-                            />
-                          </label>
+                          {!TIPOS_SIEMBRA.includes(review.tipoTrabajo) && (
+                            <label>
+                              Tipo de aplicación
+                              <DropdownSelect
+                                value={review.tipoAplicacion}
+                                onChange={(tipoAplicacion) => changeReview(order, 'tipoAplicacion', tipoAplicacion)}
+                                options={APLICACIONES.map((item) => ({ value: item, label: item }))}
+                              />
+                            </label>
+                          )}
                           <label>
                             Cultivo
                             <DropdownSelect
@@ -764,7 +878,16 @@ export default function WorkOrders({
                       <dl>
                         <div><dt>Fecha</dt><dd>{order.fecha ? new Date(order.fecha).toLocaleDateString('es-AR') : '—'}</dd></div>
                         <div><dt>Cliente</dt><dd>{order.cliente}</dd></div>
-                        <div><dt>Operario</dt><dd>{order.operador}</dd></div>
+                        <div><dt>Realizada por:</dt><dd>{order.realizada_por}</dd></div>
+                        <div><dt>Trabajo realizado</dt><dd>{order.tipo_trabajo || '—'}</dd></div>
+                        {TIPOS_SIEMBRA.includes(order.tipo_trabajo ?? '') && (
+                          <>
+                            <div><dt>Variedad de semilla</dt><dd>{order.variedad_semilla || '—'}</dd></div>
+                            <div><dt>Fertilización de semilla</dt><dd>{order.fertilizacion_semilla === 'SIN_FERTILIZACION' ? 'Sin fertilización' : order.fertilizacion_semilla === 'SIMPLE' ? 'Fertilización simple' : order.fertilizacion_semilla === 'DOBLE' ? 'Fertilización doble' : '—'}</dd></div>
+                            {order.fertilizacion_semilla && order.fertilizacion_semilla !== 'SIN_FERTILIZACION' && <div><dt>Kg/ha</dt><dd>{order.kg_fertilizante_ha ?? '—'}</dd></div>}
+                          </>
+                        )}
+                        <div><dt>Revisada por:</dt><dd>{order.revisada_por || '—'}</dd></div>
                         <div><dt>Tipo de aplicación</dt><dd>{order.tipo_aplicacion}</dd></div>
                         <div><dt>Cultivo</dt><dd>{order.cultivo}</dd></div>
                         <div><dt>Hectáreas</dt><dd>{order.hectareas}</dd></div>
