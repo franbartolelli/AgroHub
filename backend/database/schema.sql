@@ -28,6 +28,19 @@ CREATE TABLE IF NOT EXISTS cliente (
   grupo_economico boolean NOT NULL DEFAULT false
 );
 
+CREATE TABLE IF NOT EXISTS cliente_asociado (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  cliente_id int NOT NULL REFERENCES cliente ON DELETE CASCADE,
+  nombre text NOT NULL,
+  cuit varchar(13) NOT NULL UNIQUE,
+  direccion text NOT NULL,
+  localidad text NOT NULL,
+  telefono text NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS cliente_asociado_cliente_id_idx
+  ON cliente_asociado (cliente_id);
+
 CREATE TABLE IF NOT EXISTS proveedor (
   id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   nombre text NOT NULL,
@@ -117,6 +130,31 @@ CREATE TABLE IF NOT EXISTS orden (
   riesgo_aledano text,
   tipo_trabajo text
 );
+
+CREATE TABLE IF NOT EXISTS orden_trabajo (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  trabajo_id int UNIQUE REFERENCES orden ON DELETE SET NULL,
+  creada_por_id int NOT NULL REFERENCES usuario,
+  operador_id int NOT NULL REFERENCES usuario,
+  revisada_por_id int REFERENCES usuario,
+  equipo_id int REFERENCES equipo ON DELETE SET NULL,
+  cliente text NOT NULL,
+  tipo_aplicacion text NOT NULL,
+  cultivo text NOT NULL,
+  hectareas numeric(10,2) NOT NULL CHECK (hectareas > 0),
+  ubicacion text,
+  observaciones text,
+  precio_por_hectarea numeric(12,2) CHECK (precio_por_hectarea >= 0),
+  estado text NOT NULL DEFAULT 'REVISION'
+    CHECK (estado IN ('REVISION', 'ACEPTADA', 'RECHAZADA')),
+  creada_en timestamptz NOT NULL DEFAULT now(),
+  actualizada_en timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS orden_trabajo_estado_creada_idx
+  ON orden_trabajo (estado, creada_en);
+CREATE INDEX IF NOT EXISTS orden_trabajo_operador_idx
+  ON orden_trabajo (operador_id);
 
 CREATE TABLE IF NOT EXISTS detalle_orden (
   id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

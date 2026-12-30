@@ -19,6 +19,20 @@ model cliente {
   email           String?
   grupo_economico Boolean @default(false)
   orden           orden[]
+  cliente_asociado cliente_asociado[]
+}
+
+model cliente_asociado {
+  id         Int     @id @default(autoincrement())
+  cliente_id Int
+  nombre     String
+  cuit       String  @unique @db.VarChar(13)
+  direccion  String
+  localidad  String
+  telefono   String
+  cliente    cliente @relation(fields: [cliente_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([cliente_id])
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -72,11 +86,12 @@ model detalle_orden {
 }
 
 model equipo {
-  id      Int      @id @default(autoincrement())
-  nombre  String
-  patente String?  @unique
-  consumo Decimal? @db.Decimal(10, 2)
-  orden   orden[]
+  id            Int             @id @default(autoincrement())
+  nombre        String
+  patente       String?         @unique
+  consumo       Decimal?        @db.Decimal(10, 2)
+  orden         orden[]
+  orden_trabajo orden_trabajo[]
 }
 
 model estado_compra {
@@ -128,6 +143,34 @@ model orden {
   equipo                                 equipo          @relation(fields: [equipo_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   estado_orden                           estado_orden    @relation(fields: [estado_orden_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   tipo_aplicacion                        tipo_aplicacion @relation(fields: [tipo_aplicacion_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  orden_trabajo                          orden_trabajo?
+}
+
+model orden_trabajo {
+  id                   Int       @id @default(autoincrement())
+  trabajo_id           Int?      @unique
+  creada_por_id        Int
+  operador_id          Int
+  revisada_por_id      Int?
+  equipo_id            Int?
+  cliente              String
+  tipo_aplicacion      String
+  cultivo              String
+  hectareas            Decimal   @db.Decimal(10, 2)
+  ubicacion            String?
+  observaciones        String?
+  precio_por_hectarea Decimal?  @db.Decimal(12, 2)
+  estado               String    @default("REVISION")
+  creada_en            DateTime  @default(now()) @db.Timestamptz(6)
+  actualizada_en       DateTime  @updatedAt @db.Timestamptz(6)
+  trabajo              orden?    @relation(fields: [trabajo_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  equipo               equipo?   @relation(fields: [equipo_id], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  usuario_creador      usuario   @relation("orden_trabajo_creador", fields: [creada_por_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  usuario_operador     usuario   @relation("orden_trabajo_operador", fields: [operador_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  usuario_revisor      usuario?  @relation("orden_trabajo_revisor", fields: [revisada_por_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([estado, creada_en])
+  @@index([operador_id])
 }
 
 model producto {
@@ -184,6 +227,9 @@ model usuario {
   compra                               compra[]
   orden_orden_aceptada_por_idTousuario orden[]     @relation("orden_aceptada_por_idTousuario")
   orden_orden_creada_por_idTousuario   orden[]     @relation("orden_creada_por_idTousuario")
+  ordenes_trabajo_creadas              orden_trabajo[] @relation("orden_trabajo_creador")
+  ordenes_trabajo_operadas             orden_trabajo[] @relation("orden_trabajo_operador")
+  ordenes_trabajo_revisadas            orden_trabajo[] @relation("orden_trabajo_revisor")
   sesion                               sesion[]
 }
 

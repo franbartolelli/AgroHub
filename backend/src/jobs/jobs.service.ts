@@ -13,6 +13,7 @@ export interface CreateJobDto {
   has: number;
   tipoCultivo: string;
   categoriaAplicacion: string;
+  ubicacion?: string;
   productos: string;
   riesgoAledano: string;
   tipoTrabajo: string;
@@ -97,10 +98,21 @@ export class JobsService implements OnModuleInit {
       if (!dto.cliente?.trim()) throw new BadRequestException('El cliente es obligatorio');
       if (!dto.has || dto.has <= 0) throw new BadRequestException('Las hectáreas deben ser mayores a cero');
       if (!dto.tipoCultivo?.trim()) throw new BadRequestException('El tipo de cultivo es obligatorio');
-      if (!dto.categoriaAplicacion?.trim()) throw new BadRequestException('Seleccione una categoría');
       if (!dto.productos?.trim()) throw new BadRequestException('Seleccione una opción de productos');
       if (!dto.riesgoAledano?.trim()) throw new BadRequestException('Seleccione el riesgo aledaño');
       if (!dto.tipoTrabajo?.trim()) throw new BadRequestException('Seleccione el tipo de trabajo');
+    }
+    if (
+      dto.ubicacion !== undefined &&
+      (typeof dto.ubicacion !== 'string' || dto.ubicacion.length > 500)
+    ) {
+      throw new BadRequestException('La ubicación no puede superar los 500 caracteres');
+    }
+    if (
+      (isCreate || dto.categoriaAplicacion !== undefined) &&
+      !dto.categoriaAplicacion?.trim()
+    ) {
+      throw new BadRequestException('Seleccione una categoría');
     }
     if (dto.tipoCultivo && !CULTIVOS.includes(dto.tipoCultivo)) {
       throw new BadRequestException('Tipo de cultivo inválido');
@@ -168,6 +180,7 @@ export class JobsService implements OnModuleInit {
         fecha_aplicacion: new Date(),
         tipo_cultivo: dto.tipoCultivo,
         categoria_aplicacion: dto.categoriaAplicacion,
+        ubicacion: dto.ubicacion?.trim() || null,
         productos: dto.productos,
         riesgo_aledano: dto.riesgoAledano,
         tipo_trabajo: dto.tipoTrabajo,
@@ -203,6 +216,7 @@ export class JobsService implements OnModuleInit {
         ...(categoria ? { tipo_aplicacion_id: categoria.id } : {}),
         ...(dto.tipoCultivo !== undefined ? { tipo_cultivo: dto.tipoCultivo } : {}),
         ...(dto.categoriaAplicacion !== undefined ? { categoria_aplicacion: dto.categoriaAplicacion } : {}),
+        ...(dto.ubicacion !== undefined ? { ubicacion: dto.ubicacion.trim() || null } : {}),
         ...(dto.productos !== undefined ? { productos: dto.productos } : {}),
         ...(dto.riesgoAledano !== undefined ? { riesgo_aledano: dto.riesgoAledano } : {}),
         ...(dto.tipoTrabajo !== undefined ? { tipo_trabajo: dto.tipoTrabajo } : {}),
@@ -221,7 +235,10 @@ export class JobsService implements OnModuleInit {
     if (!['PENDIENTE', 'REALIZADO'].includes(dto.estado)) {
       throw new BadRequestException('Estado inválido');
     }
-    const job = await this.prisma.orden.findUnique({ where: { id } });
+    const job = await this.prisma.orden.findUnique({
+      where: { id },
+      include: { cliente: true, cultivo: true, tipo_aplicacion: true },
+    });
     if (!job) throw new NotFoundException(`Trabajo ${id} no encontrado`);
     if (
       (user.rol === 'ENCARGADO' || user.rol === 'OPERARIO') &&
@@ -233,14 +250,43 @@ export class JobsService implements OnModuleInit {
       where: { nombre: dto.estado === 'REALIZADO' ? 'Realizado' : 'Pendiente' },
     });
     if (!estado) throw new BadRequestException('El estado no está configurado');
-    return this.prisma.orden.update({
-      where: { id },
-      data: {
-        estado_orden_id: estado.id,
-        ...(dto.estado === 'REALIZADO' ? { aceptada_por_id: user.id } : { aceptada_por_id: null }),
-      },
-      include: { cultivo: true, tipo_aplicacion: true, estado_orden: true },
+    const updatedJob = await this.prisma.$transaction(async (transaction) => {
+      const updated = await transaction.orden.update({
+        where: { id },
+        data: {
+          estado_orden_id: estado.id,
+          ...(dto.estado === 'REALIZADO'
+            ? { aceptada_por_id: user.id }
+            : { aceptada_por_id: null }),
+        },
+        include: { cultivo: true, tipo_aplicacion: true, estado_orden: true },
+      });
+
+      if (dto.estado === 'REALIZADO' && user.rol !== 'OFICINISTA') {
+        await transaction.orden_trabajo.upsert({
+          where: { trabajo_id: job.id },
+          update: {},
+          create: {
+            trabajo_id: job.id,
+            creada_por_id: user.id,
+            operador_id: user.id,
+            cliente: job.cliente_nombre ?? job.cliente.nombre,
+            tipo_aplicacion: job.categoria_aplicacion ?? job.tipo_aplicacion.nombre,
+            cultivo: job.tipo_cultivo ?? job.cultivo.nombre,
+            hectareas: job.hectareas,
+            estado: 'REVISION',
+          },
+        });
+      }
+
+      return updated;
     });
+    if (dto.estado === 'REALIZADO' && user.rol !== 'OFICINISTA') {
+      await this.usersService.audit(user.id, null, 'ORDEN_TRABAJO_GENERADA_AUTOMATICAMENTE', 'EXITO', {
+        trabajoId: job.id,
+      });
+    }
+    return updatedJob;
   }
 
   async remove(token: string | undefined, id: number) {

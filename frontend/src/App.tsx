@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { ChangeEvent, FormEvent } from 'react'
 import './App.css'
+import Clients from './Clients'
+import DropdownSelect from './DropdownSelect'
+import WorkOrders from './WorkOrders'
 
 type Rol = 'ADMIN' | 'JEFE' | 'OFICINISTA' | 'ENCARGADO' | 'OPERARIO'
 type Screen = 'welcome' | 'login' | 'admin' | 'general' | 'profile'
@@ -63,37 +66,15 @@ function RoleSelect({
   roles: Rol[]
   onChange: (role: Rol) => void
 }) {
-  const [open, setOpen] = useState(false)
-
   return (
-    <div className="role-select">
-      <button
-        className="role-select-trigger"
-        type="button"
-        onClick={() => setOpen((current) => !current)}
-        aria-expanded={open}
-      >
-        <span>{value}</span>
-        <span className="role-select-chevron">⌄</span>
-      </button>
-      {open && (
-        <div className="role-select-menu">
-          {roles.map((role) => (
-            <button
-              className={role === value ? 'role-option active' : 'role-option'}
-              type="button"
-              key={role}
-              onClick={() => {
-                onChange(role)
-                setOpen(false)
-              }}
-            >
-              {role}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+    <DropdownSelect
+      value={value}
+      options={roles.map((role) => ({ value: role, label: role }))}
+      onChange={(selected) => {
+        const role = roles.find((item) => item === selected)
+        if (role) onChange(role)
+      }}
+    />
   )
 }
 
@@ -286,6 +267,7 @@ type Trabajo = {
   hectareas: string | number
   tipo_cultivo: string | null
   categoria_aplicacion: string | null
+  ubicacion: string | null
   productos: string | null
   riesgo_aledano: string | null
   tipo_trabajo: string | null
@@ -297,6 +279,7 @@ type TrabajoForm = {
   has: string
   tipoCultivo: string
   categoriaAplicacion: string
+  ubicacion: string
   productos: string
   riesgoAledano: string
   tipoTrabajo: string
@@ -328,7 +311,8 @@ const EMPTY_TRABAJO: TrabajoForm = {
   cliente: '',
   has: '',
   tipoCultivo: 'Soja',
-  categoriaAplicacion: 'Pre-emergente',
+  categoriaAplicacion: '',
+  ubicacion: '',
   productos: 'Entrega en campo',
   riesgoAledano: 'No especificado',
   tipoTrabajo: 'Siembra terrestre',
@@ -354,11 +338,14 @@ function WorkJobs({
   const [jobModalOpen, setJobModalOpen] = useState(false)
   const [tab, setTab] = useState<'pendientes' | 'realizados' | 'todos'>('pendientes')
   const [usuariosActivos, setUsuariosActivos] = useState<Usuario[]>([])
-  const [section, setSection] = useState<'dashboard' | 'trabajos' | 'usuarios'>(
+  const [section, setSection] = useState<
+    'dashboard' | 'trabajos' | 'usuarios' | 'ordenes' | 'clientes' | 'crear-orden'
+  >(
     usuario?.rol === 'JEFE' ? 'dashboard' : 'trabajos',
   )
   const canCreate = usuario?.rol === 'JEFE' || usuario?.rol === 'OFICINISTA'
   const isJefe = usuario?.rol === 'JEFE'
+  const canReviewOrders = isJefe || usuario?.rol === 'OFICINISTA'
 
   async function loadTrabajos() {
     setLoading(true)
@@ -421,7 +408,8 @@ function WorkJobs({
       cliente: item.cliente_nombre ?? '',
       has: String(item.hectareas),
       tipoCultivo: item.tipo_cultivo ?? 'Soja',
-      categoriaAplicacion: item.categoria_aplicacion ?? 'Pre-emergente',
+      categoriaAplicacion: item.categoria_aplicacion ?? '',
+      ubicacion: item.ubicacion ?? '',
       productos: item.productos ?? 'Entrega en campo',
       riesgoAledano: item.riesgo_aledano ?? 'No especificado',
       tipoTrabajo: item.tipo_trabajo ?? 'Siembra terrestre',
@@ -431,6 +419,10 @@ function WorkJobs({
 
   async function saveTrabajo(event: FormEvent) {
     event.preventDefault()
+    if (!form.categoriaAplicacion) {
+      setError('Seleccione una categoría de aplicación')
+      return
+    }
     setSaving(true)
     setError('')
     const payload = { ...form, has: Number(form.has) }
@@ -504,22 +496,32 @@ function WorkJobs({
       <header className="topbar">
         <div>
           <span className="eyebrow">Operaciones</span>
-          <h1>{isJefe ? 'Página principal' : 'Trabajos'}</h1>
+          <h1>
+            {section === 'clientes'
+              ? 'Clientes'
+              : section === 'ordenes' || section === 'crear-orden'
+              ? 'Órdenes de trabajo'
+              : isJefe
+                ? 'Página principal'
+                : 'Trabajos'}
+          </h1>
         </div>
         <div className="topbar-actions">
           <ProfileMenu usuario={usuario} onLogout={onLogout} onViewProfile={onViewProfile} />
         </div>
       </header>
 
-      {isJefe && (
-        <nav className="section-bar" aria-label="Apartados del jefe">
-          <button
-            className={section === 'dashboard' ? 'section-tab active' : 'section-tab'}
-            type="button"
-            onClick={() => setSection('dashboard')}
-          >
-            Inicio
-          </button>
+      {(isJefe || canReviewOrders) && (
+        <nav className="section-bar" aria-label="Secciones de operaciones">
+          {isJefe && (
+            <button
+              className={section === 'dashboard' ? 'section-tab active' : 'section-tab'}
+              type="button"
+              onClick={() => setSection('dashboard')}
+            >
+              Inicio
+            </button>
+          )}
           <button
             className={section === 'trabajos' ? 'section-tab active' : 'section-tab'}
             type="button"
@@ -528,11 +530,46 @@ function WorkJobs({
             Trabajos
           </button>
           <button
-            className={section === 'usuarios' ? 'section-tab active' : 'section-tab'}
+            className={section === 'ordenes' ? 'section-tab active' : 'section-tab'}
             type="button"
-            onClick={() => setSection('usuarios')}
+            onClick={() => setSection('ordenes')}
           >
-            Creación del personal
+            Órdenes
+          </button>
+          <button
+            className={section === 'clientes' ? 'section-tab active' : 'section-tab'}
+            type="button"
+            onClick={() => setSection('clientes')}
+          >
+            Clientes
+          </button>
+          {isJefe && (
+            <button
+              className={section === 'usuarios' ? 'section-tab active' : 'section-tab'}
+              type="button"
+              onClick={() => setSection('usuarios')}
+            >
+              Creación del personal
+            </button>
+          )}
+        </nav>
+      )}
+
+      {!canReviewOrders && (
+        <nav className="section-bar" aria-label="Secciones de operaciones">
+          <button
+            className={section === 'trabajos' ? 'section-tab active' : 'section-tab'}
+            type="button"
+            onClick={() => setSection('trabajos')}
+          >
+            Trabajos
+          </button>
+          <button
+            className={section === 'crear-orden' ? 'section-tab active' : 'section-tab'}
+            type="button"
+            onClick={() => setSection('crear-orden')}
+          >
+            Crear orden
           </button>
         </nav>
       )}
@@ -596,7 +633,7 @@ function WorkJobs({
         </section>
       )}
 
-      {(!isJefe || section === 'trabajos') && (
+      {section === 'trabajos' && (
       <section className="jobs-layout single">
         <section className="panel jobs-panel">
           <div className="table-toolbar">
@@ -646,6 +683,7 @@ function WorkJobs({
                         <div><dt>Hectáreas</dt><dd>{item.hectareas}</dd></div>
                         <div><dt>Cultivo</dt><dd>{item.tipo_cultivo}</dd></div>
                         <div><dt>Aplicación</dt><dd>{item.categoria_aplicacion}</dd></div>
+                        <div><dt>Ubicación</dt><dd>{item.ubicacion || '—'}</dd></div>
                         <div><dt>Productos</dt><dd>{item.productos}</dd></div>
                         <div><dt>Riesgo</dt><dd>{item.riesgo_aledano}</dd></div>
                       </dl>
@@ -671,6 +709,13 @@ function WorkJobs({
         </section>
       </section>
       )}
+      {(section === 'ordenes' || section === 'crear-orden') && (
+        <WorkOrders
+          token={token}
+          canReview={Boolean(canReviewOrders)}
+        />
+      )}
+      {section === 'clientes' && canReviewOrders && <Clients token={token} />}
       {jobModalOpen && canCreate && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
           if (event.target === event.currentTarget) startCreate()
@@ -705,35 +750,58 @@ function WorkJobs({
               </label>
               <label>
                 Tipo de cultivo
-                <select value={form.tipoCultivo} onChange={(event) => setForm({ ...form, tipoCultivo: event.target.value })}>
-                  {CULTIVOS.map((value) => <option key={value}>{value}</option>)}
-                </select>
+                <DropdownSelect
+                  value={form.tipoCultivo}
+                  options={CULTIVOS.map((value) => ({ value, label: value }))}
+                  onChange={(tipoCultivo) => setForm({ ...form, tipoCultivo })}
+                />
               </label>
               <label>
                 Aplicación
-                <select value={form.categoriaAplicacion} onChange={(event) => setForm({ ...form, categoriaAplicacion: event.target.value })}>
-                  {CATEGORIAS.map((value) => <option key={value}>{value}</option>)}
-                </select>
+                <DropdownSelect
+                  value={form.categoriaAplicacion}
+                  onChange={(categoriaAplicacion) => setForm({ ...form, categoriaAplicacion })}
+                  required
+                  placeholder="Seleccionar"
+                  options={CATEGORIAS.map((value) => ({ value, label: value }))}
+                />
+              </label>
+              <label>
+                Ubicación
+                <input
+                  value={form.ubicacion}
+                  onChange={(event) => setForm({ ...form, ubicacion: event.target.value })}
+                  maxLength={500}
+                  placeholder="Ubicación del trabajo"
+                />
               </label>
               <label>
                 Productos
-                <select value={form.productos} onChange={(event) => setForm({ ...form, productos: event.target.value })}>
-                  <option>Entrega en campo</option>
-                  <option>Entrega en el hangar</option>
-                  <option>Pendientes de traer</option>
-                </select>
+                <DropdownSelect
+                  value={form.productos}
+                  options={[
+                    { value: 'Entrega en campo', label: 'Entrega en campo' },
+                    { value: 'Entrega en el hangar', label: 'Entrega en el hangar' },
+                    { value: 'Pendientes de traer', label: 'Pendientes de traer' },
+                  ]}
+                  onChange={(productos) => setForm({ ...form, productos })}
+                />
               </label>
               <label>
                 Riesgo aledaño
-                <select value={form.riesgoAledano} onChange={(event) => setForm({ ...form, riesgoAledano: event.target.value })}>
-                  {RIESGOS.map((value) => <option key={value}>{value}</option>)}
-                </select>
+                <DropdownSelect
+                  value={form.riesgoAledano}
+                  options={RIESGOS.map((value) => ({ value, label: value }))}
+                  onChange={(riesgoAledano) => setForm({ ...form, riesgoAledano })}
+                />
               </label>
               <label>
                 Tipo de trabajo
-                <select value={form.tipoTrabajo} onChange={(event) => setForm({ ...form, tipoTrabajo: event.target.value })}>
-                  {TIPOS_TRABAJO.map((value) => <option key={value}>{value}</option>)}
-                </select>
+                <DropdownSelect
+                  value={form.tipoTrabajo}
+                  options={TIPOS_TRABAJO.map((value) => ({ value, label: value }))}
+                  onChange={(tipoTrabajo) => setForm({ ...form, tipoTrabajo })}
+                />
               </label>
               <div className="form-actions">
                 <button className="button secondary" type="button" onClick={startCreate}>Cancelar</button>
@@ -1269,13 +1337,14 @@ function UserAdmin({
               {editingId && (
                 <label>
                   Estado
-                  <select
+                  <DropdownSelect
                     value={form.activo ? 'activo' : 'inactivo'}
-                    onChange={(event) => setForm({ ...form, activo: event.target.value === 'activo' })}
-                  >
-                    <option value="activo">Activo</option>
-                    <option value="inactivo">Inactivo</option>
-                  </select>
+                    onChange={(activo) => setForm({ ...form, activo: activo === 'activo' })}
+                    options={[
+                      { value: 'activo', label: 'Activo' },
+                      { value: 'inactivo', label: 'Inactivo' },
+                    ]}
+                  />
                 </label>
               )}
               <label>
