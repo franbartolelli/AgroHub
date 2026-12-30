@@ -13,6 +13,8 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import type { Prisma } from '../generated/prisma/client.js';
 
 const ROLES = ['ADMIN', 'JEFE', 'OFICINISTA', 'ENCARGADO', 'OPERARIO'] as const;
+const ADMIN_NAME = 'Francisco';
+const ADMIN_CUIT = '20-46540788-4';
 
 export type UserRole = (typeof ROLES)[number];
 
@@ -62,21 +64,41 @@ export class UsersService implements OnModuleInit {
   constructor(private readonly prisma: PrismaService) {}
 
   async onModuleInit(): Promise<void> {
-    const admin = await this.prisma.usuario.findFirst({
+    const admins = await this.prisma.usuario.findMany({
       where: { rol: 'ADMIN' },
+      select: { nombre: true, cuit: true, activo: true },
     });
 
-    if (!admin) {
-      await this.prisma.usuario.create({
-        data: {
-          nombre: 'Francisco',
-          cuit: '20-46540788-4',
-          rol: 'ADMIN',
-          password: this.hashPassword('Admin123'),
-          activo: true,
-        },
-      });
+    if (admins.length > 1) {
+      throw new Error('La base de datos debe tener un único administrador');
     }
+    if (admins.length === 1) {
+      const [admin] = admins;
+      if (
+        admin.nombre !== ADMIN_NAME ||
+        admin.cuit !== ADMIN_CUIT ||
+        !admin.activo
+      ) {
+        throw new Error('El único administrador debe ser Francisco y estar activo');
+      }
+      return;
+    }
+
+    const initialPassword = process.env.ADMIN_INITIAL_PASSWORD;
+    if (!initialPassword?.trim()) {
+      throw new Error(
+        'Configure ADMIN_INITIAL_PASSWORD mediante un almacén seguro para crear el administrador inicial',
+      );
+    }
+    await this.prisma.usuario.create({
+      data: {
+        nombre: ADMIN_NAME,
+        cuit: ADMIN_CUIT,
+        rol: 'ADMIN',
+        password: this.hashPassword(initialPassword),
+        activo: true,
+      },
+    });
   }
 
   private hashToken(token: string): string {
@@ -395,6 +417,13 @@ export class UsersService implements OnModuleInit {
   }
 
   async create(actor: AuthenticatedUser, dto: CreateUserDto) {
+    if (dto.rol === 'ADMIN') {
+      await this.audit(actor.id, null, 'CREACION_USUARIO', 'DENEGADO', {
+        rol_solicitado: dto.rol,
+        motivo: 'ADMINISTRADOR_UNICO',
+      });
+      throw new ForbiddenException('Francisco es el único administrador del sistema');
+    }
     if (actor.rol === 'JEFE' && !['OPERARIO', 'OFICINISTA', 'ENCARGADO'].includes(dto.rol)) {
       await this.audit(actor.id, null, 'CREACION_USUARIO', 'DENEGADO', {
         rol_solicitado: dto.rol,
@@ -491,6 +520,18 @@ export class UsersService implements OnModuleInit {
       });
       throw new ConflictException('El perfil fue eliminado y no se puede modificar');
     }
+    if (
+      (dto.rol === 'ADMIN' && affected.rol !== 'ADMIN') ||
+      (affected.rol === 'ADMIN' &&
+        ((dto.rol !== undefined && dto.rol !== 'ADMIN') ||
+          dto.activo === false ||
+          (dto.nombre !== undefined && dto.nombre.trim() !== ADMIN_NAME) ||
+          (dto.cuit !== undefined && dto.cuit.trim() !== ADMIN_CUIT) ||
+          dto.fechaInicioActividad !== undefined))
+    ) {
+      await this.audit(actor.id, id, 'MODIFICACION_ADMIN_UNICO', 'DENEGADO');
+      throw new ForbiddenException('Francisco debe permanecer como único administrador activo');
+    }
     if (actor.id === id && dto.rol !== undefined && dto.rol !== actor.rol) {
       await this.audit(actor.id, id, 'MODIFICACION_ROL_PROPIO', 'DENEGADO', {
         rol_solicitado: dto.rol,
@@ -551,8 +592,9 @@ export class UsersService implements OnModuleInit {
           data: { fecha_fin: new Date() },
         });
       }
+      const { password: _password, ...auditedChanges } = dto;
       await this.audit(actor.id, id, dto.activo === false ? 'DESACTIVACION_USUARIO' : 'MODIFICACION_USUARIO', 'EXITO', {
-        cambios: dto,
+        cambios: auditedChanges,
       });
       return updated;
     } catch (error: unknown) {
@@ -565,6 +607,12 @@ export class UsersService implements OnModuleInit {
 
   async remove(actor: AuthenticatedUser, id: number) {
     const affected = await this.findOne(id);
+    if (affected.rol === 'ADMIN') {
+      await this.audit(actor.id, id, 'ELIMINACION_USUARIO', 'DENEGADO', {
+        motivo: 'ADMINISTRADOR_UNICO',
+      });
+      throw new ForbiddenException('Francisco es el único administrador y no puede eliminarse');
+    }
     if (actor.rol === 'JEFE') {
       if (!['OPERARIO', 'OFICINISTA', 'ENCARGADO'].includes(affected.rol as UserRole)) {
         await this.audit(actor.id, id, 'ELIMINACION_USUARIO', 'DENEGADO', {
@@ -597,17 +645,6 @@ export class UsersService implements OnModuleInit {
     if (actor.rol !== 'ADMIN') {
       await this.audit(actor.id, id, 'ELIMINACION_USUARIO', 'DENEGADO');
       throw new ForbiddenException('Solo el administrador puede eliminar usuarios');
-    }
-    if (affected.rol === 'ADMIN' && affected.activo) {
-      const activeAdmins = await this.prisma.usuario.count({
-        where: { rol: 'ADMIN', activo: true },
-      });
-      if (activeAdmins <= 1) {
-        await this.audit(actor.id, id, 'ELIMINACION_USUARIO', 'DENEGADO', {
-          motivo: 'ULTIMO_ADMINISTRADOR',
-        });
-        throw new BadRequestException('No se puede eliminar el último administrador activo');
-      }
     }
     try {
       await this.prisma.usuario.delete({ where: { id } });

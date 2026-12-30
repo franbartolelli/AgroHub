@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { createHash, randomBytes } from 'node:crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { INestApplication } from '@nestjs/common';
 import request from 'supertest';
@@ -9,6 +10,7 @@ import { PrismaService } from './../src/prisma/prisma.service.js';
 describe('Seguridad empresarial (e2e)', () => {
   let app: INestApplication<App>;
   let adminToken = '';
+  let adminTokenHash = '';
   let adminId = 0;
   let jefeId = 0;
   let operarioId = 0;
@@ -20,8 +22,17 @@ describe('Seguridad empresarial (e2e)', () => {
   const createdWorkOrderIds: number[] = [];
   const createdJobIds: number[] = [];
   const unique = Date.now();
+  const testPasswords = {
+    jefe: randomBytes(32).toString('base64url'),
+    operario: randomBytes(32).toString('base64url'),
+    oficinista: randomBytes(32).toString('base64url'),
+    encargado: randomBytes(32).toString('base64url'),
+  };
 
   beforeAll(async () => {
+    if (!process.env.ADMIN_INITIAL_PASSWORD?.trim()) {
+      process.env.ADMIN_INITIAL_PASSWORD = randomBytes(32).toString('base64url');
+    }
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
@@ -29,11 +40,18 @@ describe('Seguridad empresarial (e2e)', () => {
     app = moduleFixture.createNestApplication();
     await app.init();
 
-    const login = await request(app.getHttpServer())
-      .post('/api/usuarios/auth/login')
-      .send({ usuario: 'Francisco', password: 'Admin123' });
-    adminToken = login.body.token;
-    adminId = login.body.id;
+    delete process.env.ADMIN_INITIAL_PASSWORD;
+    const prisma = app.get(PrismaService);
+    const admin = await prisma.usuario.findFirstOrThrow({
+      where: { rol: 'ADMIN', nombre: 'Francisco', activo: true },
+      select: { id: true },
+    });
+    adminId = admin.id;
+    adminToken = randomBytes(32).toString('base64url');
+    adminTokenHash = createHash('sha256').update(adminToken).digest('hex');
+    await prisma.sesion.create({
+      data: { usuario_id: adminId, token_hash: adminTokenHash },
+    });
   });
 
   afterAll(async () => {
@@ -94,6 +112,12 @@ describe('Seguridad empresarial (e2e)', () => {
           data: { activo: false },
         });
       }
+      if (adminTokenHash) {
+        await app.get(PrismaService).sesion.updateMany({
+          where: { token_hash: adminTokenHash, fecha_fin: null },
+          data: { fecha_fin: new Date() },
+        });
+      }
     }
   });
 
@@ -118,7 +142,7 @@ describe('Seguridad empresarial (e2e)', () => {
         nombre: `Jefe Seguridad ${unique}`,
         cuit: `20-${unique.toString().slice(-8)}-1`,
         rol: 'JEFE',
-        password: 'Jefe123',
+        password: testPasswords.jefe,
       })
       .expect(201);
     jefeId = response.body.id;
@@ -127,7 +151,7 @@ describe('Seguridad empresarial (e2e)', () => {
   it('el jefe crea operarios, oficinistas y encargados', async () => {
     const login = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Jefe Seguridad ${unique}`, password: 'Jefe123' })
+      .send({ usuario: `Jefe Seguridad ${unique}`, password: testPasswords.jefe })
       .expect(201);
     const jefeToken = login.body.token;
 
@@ -138,7 +162,7 @@ describe('Seguridad empresarial (e2e)', () => {
         nombre: `Operario Seguridad ${unique}`,
         cuit: `20-${unique.toString().slice(-8)}-2`,
         rol: 'OPERARIO',
-        password: 'Operario123',
+        password: testPasswords.operario,
       })
       .expect(201);
     operarioId = operario.body.id;
@@ -150,7 +174,7 @@ describe('Seguridad empresarial (e2e)', () => {
         nombre: `Oficinista Seguridad ${unique}`,
         cuit: `20-${unique.toString().slice(-8)}-3`,
         rol: 'OFICINISTA',
-        password: 'Oficina123',
+        password: testPasswords.oficinista,
       })
       .expect(201);
     oficinistaId = oficinista.body.id;
@@ -162,7 +186,7 @@ describe('Seguridad empresarial (e2e)', () => {
         nombre: `Encargado Seguridad ${unique}`,
         cuit: `20-${unique.toString().slice(-8)}-8`,
         rol: 'ENCARGADO',
-        password: 'Encargado123',
+        password: testPasswords.encargado,
       })
       .expect(201);
     encargadoId = encargado.body.id;
@@ -176,7 +200,7 @@ describe('Seguridad empresarial (e2e)', () => {
         nombre: 'CUIT inválido',
         cuit: '20-1234-5',
         rol: 'OPERARIO',
-        password: 'Operario123',
+        password: testPasswords.operario,
       })
       .expect(400);
   });
@@ -184,7 +208,7 @@ describe('Seguridad empresarial (e2e)', () => {
   it('un jefe no puede crear jefes ni administradores', async () => {
     const login = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Jefe Seguridad ${unique}`, password: 'Jefe123' })
+      .send({ usuario: `Jefe Seguridad ${unique}`, password: testPasswords.jefe })
       .expect(201);
     for (const rol of ['JEFE', 'ADMIN']) {
       await request(app.getHttpServer())
@@ -194,7 +218,7 @@ describe('Seguridad empresarial (e2e)', () => {
           nombre: `Intento ${rol}`,
           cuit: `20-${unique.toString().slice(-8)}-${rol === 'JEFE' ? '4' : '5'}`,
           rol,
-          password: 'Incorrecta123',
+          password: randomBytes(32).toString('base64url'),
         })
         .expect(403);
     }
@@ -203,7 +227,7 @@ describe('Seguridad empresarial (e2e)', () => {
   it('un operario no puede crear usuarios ni acceder a administración', async () => {
     const login = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Operario Seguridad ${unique}`, password: 'Operario123' })
+      .send({ usuario: `Operario Seguridad ${unique}`, password: testPasswords.operario })
       .expect(201);
     await request(app.getHttpServer())
       .post('/api/usuarios')
@@ -212,7 +236,7 @@ describe('Seguridad empresarial (e2e)', () => {
         nombre: 'Operario no autorizado',
         cuit: `20-${unique.toString().slice(-8)}-6`,
         rol: 'OPERARIO',
-        password: 'Operario123',
+        password: testPasswords.operario,
       })
       .expect(403);
     await request(app.getHttpServer())
@@ -233,11 +257,11 @@ describe('Seguridad empresarial (e2e)', () => {
   it('jefe y oficinista pueden administrar clientes y grupos económicos', async () => {
     const jefeLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Jefe Seguridad ${unique}`, password: 'Jefe123' })
+      .send({ usuario: `Jefe Seguridad ${unique}`, password: testPasswords.jefe })
       .expect(201);
     const officeLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Oficinista Seguridad ${unique}`, password: 'Oficina123' })
+      .send({ usuario: `Oficinista Seguridad ${unique}`, password: testPasswords.oficinista })
       .expect(201);
     const suffix = unique.toString().slice(-8);
 
@@ -347,15 +371,15 @@ describe('Seguridad empresarial (e2e)', () => {
   it('jefe y oficinista administran campañas y filtran órdenes por su período', async () => {
     const jefeLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Jefe Seguridad ${unique}`, password: 'Jefe123' })
+      .send({ usuario: `Jefe Seguridad ${unique}`, password: testPasswords.jefe })
       .expect(201);
     const officeLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Oficinista Seguridad ${unique}`, password: 'Oficina123' })
+      .send({ usuario: `Oficinista Seguridad ${unique}`, password: testPasswords.oficinista })
       .expect(201);
     const operatorLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Operario Seguridad ${unique}`, password: 'Operario123' })
+      .send({ usuario: `Operario Seguridad ${unique}`, password: testPasswords.operario })
       .expect(201);
 
     await request(app.getHttpServer())
@@ -500,15 +524,15 @@ describe('Seguridad empresarial (e2e)', () => {
   it('jefe y oficinista administran el catálogo de cultivos usado por trabajos y órdenes', async () => {
     const jefeLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Jefe Seguridad ${unique}`, password: 'Jefe123' })
+      .send({ usuario: `Jefe Seguridad ${unique}`, password: testPasswords.jefe })
       .expect(201);
     const officeLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Oficinista Seguridad ${unique}`, password: 'Oficina123' })
+      .send({ usuario: `Oficinista Seguridad ${unique}`, password: testPasswords.oficinista })
       .expect(201);
     const operatorLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Operario Seguridad ${unique}`, password: 'Operario123' })
+      .send({ usuario: `Operario Seguridad ${unique}`, password: testPasswords.operario })
       .expect(201);
 
     const existing = await request(app.getHttpServer())
@@ -590,11 +614,11 @@ describe('Seguridad empresarial (e2e)', () => {
   it('un operario puede crear órdenes sin alterar operador ni acceder a revisión', async () => {
     const operatorLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Operario Seguridad ${unique}`, password: 'Operario123' })
+      .send({ usuario: `Operario Seguridad ${unique}`, password: testPasswords.operario })
       .expect(201);
     const jefeLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Jefe Seguridad ${unique}`, password: 'Jefe123' })
+      .send({ usuario: `Jefe Seguridad ${unique}`, password: testPasswords.jefe })
       .expect(201);
     const operatorOptions = await request(app.getHttpServer())
       .get('/api/ordenes-trabajo/operadores')
@@ -673,7 +697,7 @@ describe('Seguridad empresarial (e2e)', () => {
       .expect(403);
     const encargadoLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Encargado Seguridad ${unique}`, password: 'Encargado123' })
+      .send({ usuario: `Encargado Seguridad ${unique}`, password: testPasswords.encargado })
       .expect(201);
     await request(app.getHttpServer())
       .get('/api/ordenes-trabajo')
@@ -723,15 +747,15 @@ describe('Seguridad empresarial (e2e)', () => {
   it('jefe y oficinista pueden editar, aceptar y rechazar órdenes pendientes', async () => {
     const operatorLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Operario Seguridad ${unique}`, password: 'Operario123' })
+      .send({ usuario: `Operario Seguridad ${unique}`, password: testPasswords.operario })
       .expect(201);
     const jefeLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Jefe Seguridad ${unique}`, password: 'Jefe123' })
+      .send({ usuario: `Jefe Seguridad ${unique}`, password: testPasswords.jefe })
       .expect(201);
     const officeLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Oficinista Seguridad ${unique}`, password: 'Oficina123' })
+      .send({ usuario: `Oficinista Seguridad ${unique}`, password: testPasswords.oficinista })
       .expect(201);
 
     const acceptedOrder = await request(app.getHttpServer())
@@ -791,11 +815,11 @@ describe('Seguridad empresarial (e2e)', () => {
   it('al marcar un trabajo como realizado genera una única orden de revisión', async () => {
     const jefeLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Jefe Seguridad ${unique}`, password: 'Jefe123' })
+      .send({ usuario: `Jefe Seguridad ${unique}`, password: testPasswords.jefe })
       .expect(201);
     const operatorLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Operario Seguridad ${unique}`, password: 'Operario123' })
+      .send({ usuario: `Operario Seguridad ${unique}`, password: testPasswords.operario })
       .expect(201);
 
     await request(app.getHttpServer())
@@ -871,7 +895,7 @@ describe('Seguridad empresarial (e2e)', () => {
   it('ningún usuario puede modificar su propio rol por HTTP', async () => {
     const login = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Jefe Seguridad ${unique}`, password: 'Jefe123' })
+      .send({ usuario: `Jefe Seguridad ${unique}`, password: testPasswords.jefe })
       .expect(201);
     await request(app.getHttpServer())
       .patch(`/api/usuarios/${jefeId}`)
@@ -880,10 +904,67 @@ describe('Seguridad empresarial (e2e)', () => {
       .expect(403);
   });
 
+  it('mantiene a Francisco como único administrador y activo', async () => {
+    const prisma = app.get(PrismaService);
+    expect(await prisma.usuario.count({ where: { rol: 'ADMIN' } })).toBe(1);
+
+    await request(app.getHttpServer())
+      .post('/api/usuarios')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        nombre: `Admin duplicado ${unique}`,
+        cuit: `20-${unique.toString().slice(-8)}-9`,
+        rol: 'ADMIN',
+        password: randomBytes(32).toString('base64url'),
+      })
+      .expect(403);
+    await request(app.getHttpServer())
+      .patch(`/api/usuarios/${jefeId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ rol: 'ADMIN' })
+      .expect(403);
+    await request(app.getHttpServer())
+      .patch(`/api/usuarios/${adminId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ activo: false })
+      .expect(403);
+    await request(app.getHttpServer())
+      .delete(`/api/usuarios/${adminId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(403);
+
+    const admin = await prisma.usuario.findUniqueOrThrow({
+      where: { id: adminId },
+      select: { nombre: true, rol: true, activo: true },
+    });
+    expect(admin).toEqual({ nombre: 'Francisco', rol: 'ADMIN', activo: true });
+  });
+
+  it('no guarda contraseñas en texto plano en la auditoría', async () => {
+    const password = randomBytes(32).toString('base64url');
+    await request(app.getHttpServer())
+      .patch(`/api/usuarios/${oficinistaId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ password })
+      .expect(200);
+
+    const audit = await app.get(PrismaService).auditoria.findFirstOrThrow({
+      where: {
+        actor_id: adminId,
+        afectado_id: oficinistaId,
+        accion: 'MODIFICACION_USUARIO',
+      },
+      orderBy: { fecha: 'desc' },
+      select: { detalle: true },
+    });
+    expect(JSON.stringify(audit.detalle)).not.toContain(password);
+    expect(JSON.stringify(audit.detalle)).not.toContain('"password"');
+  });
+
   it('un usuario solo puede cambiar contraseña y foto desde su perfil', async () => {
     const login = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Operario Seguridad ${unique}`, password: 'Operario123' })
+      .send({ usuario: `Operario Seguridad ${unique}`, password: testPasswords.operario })
       .expect(201);
 
     await request(app.getHttpServer())
@@ -896,7 +977,7 @@ describe('Seguridad empresarial (e2e)', () => {
   it('bloquea cuentas desactivadas y revoca sus sesiones', async () => {
     const operarioLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Operario Seguridad ${unique}`, password: 'Operario123' })
+      .send({ usuario: `Operario Seguridad ${unique}`, password: testPasswords.operario })
       .expect(201);
 
     await request(app.getHttpServer())
@@ -907,7 +988,7 @@ describe('Seguridad empresarial (e2e)', () => {
 
     await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Operario Seguridad ${unique}`, password: 'Operario123' })
+      .send({ usuario: `Operario Seguridad ${unique}`, password: testPasswords.operario })
       .expect(401);
 
     await request(app.getHttpServer())
@@ -919,7 +1000,7 @@ describe('Seguridad empresarial (e2e)', () => {
   it('impide que un jefe consulte o modifique administradores', async () => {
     const jefeLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Jefe Seguridad ${unique}`, password: 'Jefe123' })
+      .send({ usuario: `Jefe Seguridad ${unique}`, password: testPasswords.jefe })
       .expect(201);
 
     await request(app.getHttpServer())
@@ -937,7 +1018,7 @@ describe('Seguridad empresarial (e2e)', () => {
   it('un jefe elimina perfiles del personal conservando trabajos, órdenes e historial', async () => {
     const jefeLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Jefe Seguridad ${unique}`, password: 'Jefe123' })
+      .send({ usuario: `Jefe Seguridad ${unique}`, password: testPasswords.jefe })
       .expect(201);
     const authorization = `Bearer ${jefeLogin.body.token}`;
 
@@ -957,7 +1038,7 @@ describe('Seguridad empresarial (e2e)', () => {
       .expect(200);
     const operatorLogin = await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Operario Seguridad ${unique}`, password: 'Operario123' })
+      .send({ usuario: `Operario Seguridad ${unique}`, password: testPasswords.operario })
       .expect(201);
 
     for (const id of [oficinistaId, encargadoId, operarioId]) {
@@ -974,7 +1055,7 @@ describe('Seguridad empresarial (e2e)', () => {
       .expect(401);
     await request(app.getHttpServer())
       .post('/api/usuarios/auth/login')
-      .send({ usuario: `Operario Seguridad ${unique}`, password: 'Operario123' })
+      .send({ usuario: `Operario Seguridad ${unique}`, password: testPasswords.operario })
       .expect(401);
 
     const jefeUsers = await request(app.getHttpServer())

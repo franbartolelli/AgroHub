@@ -31,7 +31,7 @@ type UsuarioForm = {
   activo: boolean
 }
 
-const ROLES: Rol[] = ['ADMIN', 'JEFE', 'OFICINISTA', 'ENCARGADO', 'OPERARIO']
+const ROLES: Rol[] = ['JEFE', 'OFICINISTA', 'ENCARGADO', 'OPERARIO']
 const EMPTY_FORM: UsuarioForm = {
   nombre: '',
   cuit: '',
@@ -1374,7 +1374,7 @@ function UserAdmin({
                 Rol
                 <RoleSelect
                   value={form.rol}
-                  roles={allowedRoles ?? ROLES}
+                  roles={allowedRoles ?? (form.rol === 'ADMIN' ? ['ADMIN'] : ROLES)}
                   onChange={(rol) => setForm({ ...form, rol })}
                 />
               </label>

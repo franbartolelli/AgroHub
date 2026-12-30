@@ -17,6 +17,9 @@ CREATE TABLE IF NOT EXISTS usuario (
   modificado_en timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE UNIQUE INDEX IF NOT EXISTS usuario_unico_admin_idx
+  ON usuario (rol) WHERE rol = 'ADMIN';
+
 CREATE TABLE IF NOT EXISTS cliente (
   id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   nombre text NOT NULL,
@@ -108,6 +111,15 @@ CREATE TABLE IF NOT EXISTS auditoria (
   detalle jsonb NOT NULL DEFAULT '{}',
   fecha timestamptz NOT NULL DEFAULT now()
 );
+
+UPDATE auditoria
+SET detalle = jsonb_set(
+  detalle,
+  '{cambios}',
+  (detalle->'cambios') - 'password'
+)
+WHERE jsonb_typeof(detalle->'cambios') = 'object'
+  AND (detalle->'cambios') ? 'password';
 
 CREATE TABLE IF NOT EXISTS producto (
   id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
