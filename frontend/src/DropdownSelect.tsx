@@ -15,6 +15,8 @@ export default function DropdownSelect({
   placeholder,
   required = false,
   disabled = false,
+  iconOnly = false,
+  menuMinWidth = 0,
 }: {
   value: string
   options: DropdownOption[]
@@ -22,6 +24,8 @@ export default function DropdownSelect({
   placeholder?: string
   required?: boolean
   disabled?: boolean
+  iconOnly?: boolean
+  menuMinWidth?: number
 }) {
   const [open, setOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -43,7 +47,10 @@ export default function DropdownSelect({
       const spaceAbove = bounds.top - 10
       const openAbove = spaceBelow < 200 && spaceAbove > spaceBelow
       const availableSpace = openAbove ? spaceAbove : spaceBelow
-      const width = Math.min(bounds.width, window.innerWidth - 16)
+      const width = Math.min(
+        Math.max(bounds.width, menuMinWidth),
+        window.innerWidth - 16,
+      )
       const left = Math.max(8, Math.min(bounds.left, window.innerWidth - width - 8))
       setMenuStyle({
         position: 'fixed',
@@ -82,7 +89,7 @@ export default function DropdownSelect({
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
     }
-  }, [open])
+  }, [menuMinWidth, open])
 
   useEffect(() => {
     if (!open) return
@@ -122,8 +129,13 @@ export default function DropdownSelect({
     <div className="dropdown-select" ref={containerRef}>
       <button
         ref={triggerRef}
-        className="dropdown-select-trigger"
+        className={[
+          'dropdown-select-trigger',
+          iconOnly ? 'icon-only' : '',
+          iconOnly && value !== '' ? 'has-value' : '',
+        ].filter(Boolean).join(' ')}
         type="button"
+        aria-label={iconOnly ? (label ? `Campaña: ${label}` : 'Seleccionar campaña') : undefined}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={listId}
@@ -144,10 +156,14 @@ export default function DropdownSelect({
           }
         }}
       >
-        <span className={!selected && placeholder ? 'dropdown-select-placeholder' : undefined}>
-          {label}
-        </span>
-        <span className="dropdown-select-chevron" aria-hidden="true">⌄</span>
+        {(!iconOnly || selected) && (
+          <span className={!selected && placeholder ? 'dropdown-select-placeholder' : undefined}>
+            {iconOnly && value === '' ? '' : label}
+          </span>
+        )}
+        {(!iconOnly || value === '') && (
+          <span className="dropdown-select-chevron" aria-hidden="true">⌄</span>
+        )}
       </button>
       {open && !disabled && (
         createPortal(

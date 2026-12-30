@@ -115,6 +115,7 @@ export class UsersService implements OnModuleInit {
             nombre: true,
             rol: true,
             activo: true,
+            perfil_eliminado: true,
           },
         },
       },
@@ -122,7 +123,7 @@ export class UsersService implements OnModuleInit {
     if (!session || session.fecha_fin) {
       throw new UnauthorizedException('La sesión no es válida');
     }
-    if (!session.usuario.activo) {
+    if (!session.usuario.activo || session.usuario.perfil_eliminado) {
       await this.prisma.sesion.update({
         where: { id: session.id },
         data: { fecha_fin: new Date() },
@@ -189,6 +190,9 @@ export class UsersService implements OnModuleInit {
   }
 
   private validateUpdate(dto: UpdateUserDto): void {
+    if (dto.activo !== undefined && typeof dto.activo !== 'boolean') {
+      throw new BadRequestException('El estado activo debe ser verdadero o falso');
+    }
     if (dto.nombre !== undefined && !dto.nombre.trim()) {
       throw new BadRequestException('El nombre no puede estar vacío');
     }
@@ -261,6 +265,7 @@ export class UsersService implements OnModuleInit {
         rol: true,
         foto_perfil: true,
         activo: true,
+        perfil_eliminado: true,
       },
     });
   }
@@ -269,6 +274,7 @@ export class UsersService implements OnModuleInit {
     return this.prisma.usuario.findMany({
       where: {
         rol: { in: ['OPERARIO', 'OFICINISTA', 'ENCARGADO'] },
+        perfil_eliminado: false,
       },
       orderBy: { id: 'asc' },
       select: {
@@ -279,6 +285,7 @@ export class UsersService implements OnModuleInit {
         rol: true,
         foto_perfil: true,
         activo: true,
+        perfil_eliminado: true,
       },
     });
   }
@@ -291,7 +298,8 @@ export class UsersService implements OnModuleInit {
     const affected = await this.findOne(id);
     if (
       actor.rol === 'JEFE' &&
-      !['OPERARIO', 'OFICINISTA', 'ENCARGADO'].includes(affected.rol as UserRole)
+      (!['OPERARIO', 'OFICINISTA', 'ENCARGADO'].includes(affected.rol as UserRole) ||
+        affected.perfil_eliminado)
     ) {
       await this.audit(actor.id, id, 'CONSULTA_USUARIO', 'DENEGADO', {
         motivo: 'FUERA_DE_AMBITO',
@@ -312,6 +320,7 @@ export class UsersService implements OnModuleInit {
         rol: true,
         foto_perfil: true,
         activo: true,
+        perfil_eliminado: true,
       },
     });
     if (!user) {
@@ -344,13 +353,22 @@ export class UsersService implements OnModuleInit {
         foto_perfil: true,
         password: true,
         activo: true,
+        perfil_eliminado: true,
       },
     });
 
-    if (!usuario || !usuario.activo || !this.verifyPassword(dto.password, usuario.password)) {
+    if (
+      !usuario ||
+      !usuario.activo ||
+      usuario.perfil_eliminado ||
+      !this.verifyPassword(dto.password, usuario.password)
+    ) {
       if (usuario) {
         await this.audit(usuario.id, usuario.id, 'INICIO_SESION', 'DENEGADO', {
-          motivo: !usuario.activo ? 'CUENTA_DESACTIVADA' : 'CREDENCIALES_INVALIDAS',
+          motivo:
+            !usuario.activo || usuario.perfil_eliminado
+              ? 'CUENTA_DESACTIVADA'
+              : 'CREDENCIALES_INVALIDAS',
         });
       }
       throw new UnauthorizedException('Usuario o contraseña incorrectos');
@@ -412,6 +430,7 @@ export class UsersService implements OnModuleInit {
           rol: true,
           foto_perfil: true,
           activo: true,
+          perfil_eliminado: true,
         },
       });
       await this.audit(actor.id, created.id, 'CREACION_USUARIO', 'EXITO', { rol: dto.rol });
@@ -457,6 +476,7 @@ export class UsersService implements OnModuleInit {
         rol: true,
         foto_perfil: true,
         activo: true,
+        perfil_eliminado: true,
       },
     });
     await this.audit(actor.id, actor.id, 'MODIFICACION_PERFIL', 'EXITO');
@@ -465,6 +485,12 @@ export class UsersService implements OnModuleInit {
 
   async update(actor: AuthenticatedUser, id: number, dto: UpdateUserDto) {
     const affected = await this.findOne(id);
+    if (affected.perfil_eliminado) {
+      await this.audit(actor.id, id, 'MODIFICACION_USUARIO', 'DENEGADO', {
+        motivo: 'PERFIL_ELIMINADO',
+      });
+      throw new ConflictException('El perfil fue eliminado y no se puede modificar');
+    }
     if (actor.id === id && dto.rol !== undefined && dto.rol !== actor.rol) {
       await this.audit(actor.id, id, 'MODIFICACION_ROL_PROPIO', 'DENEGADO', {
         rol_solicitado: dto.rol,
@@ -516,6 +542,7 @@ export class UsersService implements OnModuleInit {
           rol: true,
           foto_perfil: true,
           activo: true,
+          perfil_eliminado: true,
         },
       });
       if (dto.activo === false) {
@@ -538,6 +565,35 @@ export class UsersService implements OnModuleInit {
 
   async remove(actor: AuthenticatedUser, id: number) {
     const affected = await this.findOne(id);
+    if (actor.rol === 'JEFE') {
+      if (!['OPERARIO', 'OFICINISTA', 'ENCARGADO'].includes(affected.rol as UserRole)) {
+        await this.audit(actor.id, id, 'ELIMINACION_USUARIO', 'DENEGADO', {
+          motivo: 'FUERA_DE_AMBITO',
+        });
+        throw new ForbiddenException('No puede eliminar este perfil');
+      }
+      if (affected.perfil_eliminado) {
+        throw new ConflictException('El perfil ya fue eliminado');
+      }
+      await this.prisma.$transaction(async (transaction) => {
+        await transaction.usuario.update({
+          where: { id },
+          data: {
+            activo: false,
+            perfil_eliminado: true,
+            modificado_por_id: actor.id,
+          },
+        });
+        await transaction.sesion.updateMany({
+          where: { usuario_id: id, fecha_fin: null },
+          data: { fecha_fin: new Date() },
+        });
+      });
+      await this.audit(actor.id, id, 'ELIMINACION_PERFIL_USUARIO', 'EXITO', {
+        historialConservado: true,
+      });
+      return { deleted: true, archived: true, id };
+    }
     if (actor.rol !== 'ADMIN') {
       await this.audit(actor.id, id, 'ELIMINACION_USUARIO', 'DENEGADO');
       throw new ForbiddenException('Solo el administrador puede eliminar usuarios');

@@ -35,6 +35,14 @@ model cliente_asociado {
   @@index([cliente_id])
 }
 
+model campania {
+  id            Int      @id @default(autoincrement())
+  anio_inicio   Int      @unique
+  nombre        String   @unique
+  fecha_inicio  DateTime @db.Date
+  fecha_fin     DateTime @db.Date
+}
+
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 model cobro {
   id       Int      @id @default(autoincrement())
@@ -218,6 +226,7 @@ model usuario {
   foto_perfil                          String?
   password                             String
   activo                               Boolean     @default(true)
+  perfil_eliminado                     Boolean     @default(false)
   creado_por_id                        Int?
   modificado_por_id                    Int?
   creado_en                            DateTime    @default(now()) @db.Timestamptz(6)

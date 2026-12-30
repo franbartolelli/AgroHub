@@ -33,7 +33,16 @@ type OperatorOption = {
   rol: string
 }
 
-const CULTIVOS = ['Soja', 'Trigo', 'Maiz', 'Sorgo', 'Girasol']
+type CampaignOption = {
+  id: number
+  nombre: string
+}
+
+type CropOption = {
+  id: number
+  nombre: string
+}
+
 const APLICACIONES = [
   'Pre-emergente',
   'Post-emergente',
@@ -51,7 +60,7 @@ const EMPTY_FORM: WorkOrderForm = {
   cliente: '',
   operadorId: '',
   tipoAplicacion: APLICACIONES[0],
-  cultivo: CULTIVOS[0],
+  cultivo: '',
   hectareas: '',
   ubicacion: '',
   observaciones: '',
@@ -258,6 +267,8 @@ export default function WorkOrders({
 }) {
   const [form, setForm] = useState<WorkOrderForm>(EMPTY_FORM)
   const [operators, setOperators] = useState<OperatorOption[]>([])
+  const [campaigns, setCampaigns] = useState<CampaignOption[]>([])
+  const [crops, setCrops] = useState<CropOption[]>([])
   const [pending, setPending] = useState<WorkOrder[]>([])
   const [history, setHistory] = useState<WorkOrder[]>([])
   const [reviewForms, setReviewForms] = useState<Record<number, WorkOrderForm>>({})
@@ -267,6 +278,7 @@ export default function WorkOrders({
     hasta: '',
     cliente: '',
     operario: '',
+    campaniaId: '',
   })
   const [loading, setLoading] = useState(canReview)
   const [historyLoading, setHistoryLoading] = useState(false)
@@ -308,6 +320,39 @@ export default function WorkOrders({
     }
   }, [token])
 
+  const loadCampaigns = useCallback(async () => {
+    try {
+      const response = await fetch('/api/campanias', {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      if (!response.ok) throw new Error(await responseError(response))
+      setCampaigns((await response.json()) as CampaignOption[])
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudieron cargar las campañas')
+    }
+  }, [token])
+
+  const loadCrops = useCallback(async () => {
+    try {
+      const response = await fetch('/api/cultivos', {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      if (!response.ok) throw new Error(await responseError(response))
+      const options = (await response.json()) as CropOption[]
+      setCrops(options)
+      if (options.length) {
+        setForm((current) => ({
+          ...current,
+          cultivo: options.some((crop) => crop.nombre === current.cultivo)
+            ? current.cultivo
+            : options[0].nombre,
+        }))
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudieron cargar los cultivos')
+    }
+  }, [token])
+
   async function loadHistory(event?: React.FormEvent<HTMLFormElement>) {
     event?.preventDefault()
     setHistoryLoading(true)
@@ -318,6 +363,7 @@ export default function WorkOrders({
       if (historyFilters.hasta) params.set('hasta', historyFilters.hasta)
       if (historyFilters.cliente.trim()) params.set('cliente', historyFilters.cliente.trim())
       if (historyFilters.operario.trim()) params.set('operario', historyFilters.operario.trim())
+      if (historyFilters.campaniaId) params.set('campaniaId', historyFilters.campaniaId)
       const response = await fetch(`/api/ordenes-trabajo/historial?${params.toString()}`, {
         headers: { Authorization: `Bearer ${token}` },
       })
@@ -333,7 +379,9 @@ export default function WorkOrders({
   useEffect(() => {
     if (canReview) void loadPending()
     void loadOperators()
-  }, [canReview, loadPending, loadOperators])
+    void loadCrops()
+    if (canReview) void loadCampaigns()
+  }, [canReview, loadCampaigns, loadCrops, loadPending, loadOperators])
 
   async function createOrder(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -364,7 +412,7 @@ export default function WorkOrders({
       })
       if (!response.ok) throw new Error(await responseError(response))
       const created = (await response.json()) as { id: number }
-      setForm(EMPTY_FORM)
+      setForm({ ...EMPTY_FORM, cultivo: crops[0]?.nombre ?? '' })
       setMessage(`Orden #${created.id} creada y enviada a revisión.`)
       if (canReview) {
         setLoading(true)
@@ -477,7 +525,7 @@ export default function WorkOrders({
             <DropdownSelect
               value={form.cultivo}
               onChange={(cultivo) => setForm({ ...form, cultivo })}
-              options={CULTIVOS.map((item) => ({ value: item, label: item }))}
+              options={crops.map((crop) => ({ value: crop.nombre, label: crop.nombre }))}
             />
           </label>
           <label>
@@ -597,7 +645,7 @@ export default function WorkOrders({
                             <DropdownSelect
                               value={review.cultivo}
                               onChange={(cultivo) => changeReview(order, 'cultivo', cultivo)}
-                              options={CULTIVOS.map((item) => ({ value: item, label: item }))}
+                              options={crops.map((crop) => ({ value: crop.nombre, label: crop.nombre }))}
                             />
                           </label>
                           <label>
@@ -677,6 +725,22 @@ export default function WorkOrders({
                     value={historyFilters.operario}
                     onChange={(event) => setHistoryFilters({ ...historyFilters, operario: event.target.value })}
                     placeholder="Buscar operario"
+                  />
+                </label>
+                <label className="campaign-filter">
+                  Campaña
+                  <DropdownSelect
+                    value={historyFilters.campaniaId}
+                    onChange={(campaniaId) => setHistoryFilters({ ...historyFilters, campaniaId })}
+                    iconOnly
+                    menuMinWidth={220}
+                    options={[
+                      { value: '', label: 'Todas las campañas' },
+                      ...campaigns.map((campaign) => ({
+                        value: String(campaign.id),
+                        label: campaign.nombre,
+                      })),
+                    ]}
                   />
                 </label>
                 <button className="button primary" type="submit" disabled={historyLoading}>

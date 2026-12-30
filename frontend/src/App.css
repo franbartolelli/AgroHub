@@ -54,6 +54,40 @@
   box-shadow: 0 0 0 3px rgba(76, 155, 97, 0.12);
 }
 
+.dropdown-select-trigger.icon-only {
+  width: 100%;
+  min-width: 190px;
+  min-height: 48px;
+  justify-content: center;
+  padding: 10px 14px;
+}
+
+.dropdown-select-trigger.icon-only .dropdown-select-chevron {
+  font-size: 22px;
+}
+
+.dropdown-select-trigger.icon-only:not(.has-value) {
+  position: relative;
+}
+
+.dropdown-select-trigger.icon-only:not(.has-value) .dropdown-select-chevron {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, calc(-50% - 7px));
+}
+
+.dropdown-select-trigger.icon-only.has-value {
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.dropdown-select-trigger.icon-only > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .dropdown-select-trigger:disabled {
   background: #f2f4f0;
   color: #758076;
@@ -1253,7 +1287,7 @@ tbody tr:hover {
 
 .work-order-filters {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  grid-template-columns: repeat(4, minmax(130px, 1fr)) minmax(190px, 1.2fr) auto;
   align-items: end;
   gap: 12px;
   margin-bottom: 16px;
@@ -1516,6 +1550,185 @@ tbody tr:hover {
   border-radius: 8px;
   background: #edf7ee;
   color: #245e3b;
+  padding: 10px 12px;
+}
+
+.campaigns-layout {
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+.campaigns-panel {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.campaigns-toolbar {
+  align-items: center;
+}
+
+.campaigns-toolbar h2 {
+  margin: 0;
+  color: #183a2a;
+  font-size: 20px;
+}
+
+.campaigns-toolbar .muted {
+  margin: 6px 0 0;
+  color: #738174;
+  font-size: 13px;
+}
+
+.campaign-list {
+  display: grid;
+}
+
+.campaign-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px solid #edf0eb;
+  padding: 16px 20px;
+}
+
+.campaign-item > div:first-child {
+  display: grid;
+  gap: 5px;
+}
+
+.campaign-item strong {
+  color: #183a2a;
+}
+
+.campaign-item span {
+  color: #738174;
+  font-size: 13px;
+}
+
+.campaign-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.campaign-modal {
+  width: min(520px, 100%);
+}
+
+.campaign-form {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+}
+
+.campaign-form label {
+  display: grid;
+  gap: 6px;
+  color: #405346;
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.campaign-form input {
+  width: 100%;
+  min-height: 42px;
+  box-sizing: border-box;
+  border: 1px solid #ccd6ca;
+  border-radius: 8px;
+  background: #fff;
+  color: #173124;
+  font: inherit;
+  font-size: 14px;
+  padding: 10px 12px;
+}
+
+.campaign-period-preview {
+  margin: 0;
+  border-radius: 8px;
+  background: #f4f7f2;
+  color: #405346;
+  font-size: 13px;
+  padding: 12px;
+}
+
+.crops-layout {
+  max-width: 1400px;
+  margin: 0 auto;
+}
+
+.crops-panel {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.crops-toolbar {
+  align-items: center;
+}
+
+.crops-toolbar h2 {
+  margin: 0;
+  color: #183a2a;
+  font-size: 20px;
+}
+
+.crops-toolbar .muted {
+  margin: 6px 0 0;
+  color: #738174;
+  font-size: 13px;
+}
+
+.crop-list {
+  display: grid;
+}
+
+.crop-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border-bottom: 1px solid #edf0eb;
+  padding: 16px 20px;
+}
+
+.crop-item strong {
+  color: #183a2a;
+}
+
+.crop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.crop-modal {
+  width: min(520px, 100%);
+}
+
+.crop-form {
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+}
+
+.crop-form label {
+  display: grid;
+  gap: 6px;
+  color: #405346;
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.crop-form input {
+  width: 100%;
+  min-height: 42px;
+  box-sizing: border-box;
+  border: 1px solid #ccd6ca;
+  border-radius: 8px;
+  background: #fff;
+  color: #173124;
+  font: inherit;
+  font-size: 14px;
   padding: 10px 12px;
 }
 
@@ -1867,6 +2080,16 @@ tbody tr:hover {
 
   .associate-form-grid {
     grid-template-columns: 1fr;
+  }
+
+  .campaign-item {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .crop-item {
+    align-items: flex-start;
+    flex-direction: column;
   }
 
   .client-form-wide {

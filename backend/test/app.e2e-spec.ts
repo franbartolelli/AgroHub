@@ -15,6 +15,8 @@ describe('Seguridad empresarial (e2e)', () => {
   let oficinistaId = 0;
   let encargadoId = 0;
   const createdClientIds: number[] = [];
+  const createdCampaignIds: number[] = [];
+  const createdCropIds: number[] = [];
   const createdWorkOrderIds: number[] = [];
   const createdJobIds: number[] = [];
   const unique = Date.now();
@@ -37,6 +39,11 @@ describe('Seguridad empresarial (e2e)', () => {
   afterAll(async () => {
     if (app) {
       const prisma = app.get(PrismaService);
+      if (createdCampaignIds.length) {
+        await prisma.campania.deleteMany({
+          where: { id: { in: createdCampaignIds } },
+        });
+      }
       if (createdClientIds.length) {
         await prisma.cliente.deleteMany({
           where: { id: { in: createdClientIds } },
@@ -49,6 +56,9 @@ describe('Seguridad empresarial (e2e)', () => {
       }
       if (createdJobIds.length) {
         await prisma.orden.deleteMany({ where: { id: { in: createdJobIds } } });
+      }
+      if (createdCropIds.length) {
+        await prisma.cultivo.deleteMany({ where: { id: { in: createdCropIds } } });
       }
     }
     if (encargadoId) {
@@ -91,6 +101,8 @@ describe('Seguridad empresarial (e2e)', () => {
     await request(app.getHttpServer()).get('/api/trabajos').expect(401);
     await request(app.getHttpServer()).get('/api/usuarios').expect(401);
     await request(app.getHttpServer()).get('/api/clientes').expect(401);
+    await request(app.getHttpServer()).get('/api/campanias').expect(401);
+    await request(app.getHttpServer()).get('/api/cultivos').expect(401);
     await request(app.getHttpServer()).get('/api/ordenes-trabajo').expect(401);
     await request(app.getHttpServer())
       .post('/api/ordenes-trabajo')
@@ -330,6 +342,249 @@ describe('Seguridad empresarial (e2e)', () => {
       .set('Authorization', `Bearer ${jefeLogin.body.token}`)
       .expect(200);
     createdClientIds.pop();
+  });
+
+  it('jefe y oficinista administran campañas y filtran órdenes por su período', async () => {
+    const jefeLogin = await request(app.getHttpServer())
+      .post('/api/usuarios/auth/login')
+      .send({ usuario: `Jefe Seguridad ${unique}`, password: 'Jefe123' })
+      .expect(201);
+    const officeLogin = await request(app.getHttpServer())
+      .post('/api/usuarios/auth/login')
+      .send({ usuario: `Oficinista Seguridad ${unique}`, password: 'Oficina123' })
+      .expect(201);
+    const operatorLogin = await request(app.getHttpServer())
+      .post('/api/usuarios/auth/login')
+      .send({ usuario: `Operario Seguridad ${unique}`, password: 'Operario123' })
+      .expect(201);
+
+    await request(app.getHttpServer())
+      .get('/api/campanias')
+      .set('Authorization', `Bearer ${operatorLogin.body.token}`)
+      .expect(403);
+    await request(app.getHttpServer())
+      .post('/api/campanias')
+      .set('Authorization', `Bearer ${operatorLogin.body.token}`)
+      .send({ anioInicio: 2025 })
+      .expect(403);
+
+    const listed = await request(app.getHttpServer())
+      .get('/api/campanias')
+      .set('Authorization', `Bearer ${jefeLogin.body.token}`)
+      .expect(200);
+    const usedYears = new Set<number>(listed.body.map((campaign: { anio_inicio: number }) => campaign.anio_inicio));
+    let year = 2000;
+    while (usedYears.has(year)) year += 1;
+    usedYears.add(year);
+
+    const created = await request(app.getHttpServer())
+      .post('/api/campanias')
+      .set('Authorization', `Bearer ${jefeLogin.body.token}`)
+      .send({ anioInicio: year })
+      .expect(201);
+    createdCampaignIds.push(created.body.id);
+    expect(created.body).toMatchObject({
+      anio_inicio: year,
+      nombre: `${String(year).slice(-2)}/${String(year + 1).slice(-2)}`,
+      fecha_inicio: `${year}-05-01T00:00:00.000Z`,
+      fecha_fin: `${year + 1}-04-30T00:00:00.000Z`,
+    });
+    await request(app.getHttpServer())
+      .post('/api/campanias')
+      .set('Authorization', `Bearer ${jefeLogin.body.token}`)
+      .send({ anioInicio: year })
+      .expect(409);
+    await request(app.getHttpServer())
+      .post('/api/campanias')
+      .set('Authorization', `Bearer ${jefeLogin.body.token}`)
+      .send({ anioInicio: 9999 })
+      .expect(400);
+    await request(app.getHttpServer())
+      .patch(`/api/campanias/${created.body.id}`)
+      .set('Authorization', `Bearer ${operatorLogin.body.token}`)
+      .send({ anioInicio: year + 1 })
+      .expect(403);
+    await request(app.getHttpServer())
+      .delete(`/api/campanias/${created.body.id}`)
+      .set('Authorization', `Bearer ${operatorLogin.body.token}`)
+      .expect(403);
+
+    const prisma = app.get(PrismaService);
+    const fixtureDate = new Date(Date.UTC(year, 8, 15, 12));
+    const fixtureOrder = await prisma.orden_trabajo.create({
+      data: {
+        creada_por_id: jefeId,
+        operador_id: operarioId,
+        cliente: `Orden campaña ${unique}`,
+        tipo_aplicacion: 'Herbicida',
+        cultivo: 'Soja',
+        hectareas: 10,
+        estado: 'REVISION',
+        creada_en: fixtureDate,
+        actualizada_en: fixtureDate,
+      },
+      select: { id: true },
+    });
+    createdWorkOrderIds.push(fixtureOrder.id);
+
+    const [baseClient, herbicide, soybean, pendingState, unassignedEquipment] =
+      await Promise.all([
+        prisma.cliente.findUniqueOrThrow({ where: { cuit: '00-00000000-0' } }),
+        prisma.tipo_aplicacion.findUniqueOrThrow({ where: { nombre: 'Herbicida' } }),
+        prisma.cultivo.findUniqueOrThrow({ where: { nombre: 'Soja' } }),
+        prisma.estado_orden.findUniqueOrThrow({ where: { nombre: 'Pendiente' } }),
+        prisma.equipo.findFirstOrThrow({ where: { nombre: 'Sin asignar' } }),
+      ]);
+    const workDate = new Date(Date.UTC(year, 7, 15));
+    const linkedJob = await prisma.orden.create({
+      data: {
+        creada_por_id: jefeId,
+        cliente_id: baseClient.id,
+        cliente_nombre: `Trabajo de campaña ${unique}`,
+        tipo_aplicacion_id: herbicide.id,
+        cultivo_id: soybean.id,
+        estado_orden_id: pendingState.id,
+        equipo_id: unassignedEquipment.id,
+        hectareas: 5,
+        fecha_aplicacion: workDate,
+        tipo_cultivo: 'Soja',
+        categoria_aplicacion: 'Herbicida',
+        tipo_trabajo: 'Pulverización terrestre',
+      },
+      select: { id: true },
+    });
+    createdJobIds.push(linkedJob.id);
+    const linkedWorkOrder = await prisma.orden_trabajo.create({
+      data: {
+        trabajo_id: linkedJob.id,
+        creada_por_id: jefeId,
+        operador_id: operarioId,
+        cliente: `Orden automática campaña ${unique}`,
+        tipo_aplicacion: 'Herbicida',
+        cultivo: 'Soja',
+        hectareas: 5,
+        estado: 'REVISION',
+        creada_en: new Date(Date.UTC(year - 1, 8, 15, 12)),
+        actualizada_en: new Date(Date.UTC(year - 1, 8, 15, 12)),
+      },
+      select: { id: true },
+    });
+    createdWorkOrderIds.push(linkedWorkOrder.id);
+
+    const history = await request(app.getHttpServer())
+      .get('/api/ordenes-trabajo/historial')
+      .set('Authorization', `Bearer ${officeLogin.body.token}`)
+      .query({ campaniaId: created.body.id })
+      .expect(200);
+    expect(history.body.some((order: { id: number }) => order.id === fixtureOrder.id)).toBe(true);
+    expect(history.body.some((order: { id: number }) => order.id === linkedWorkOrder.id)).toBe(true);
+
+    let updatedYear = year + 1;
+    while (usedYears.has(updatedYear)) updatedYear += 1;
+    const updated = await request(app.getHttpServer())
+      .patch(`/api/campanias/${created.body.id}`)
+      .set('Authorization', `Bearer ${officeLogin.body.token}`)
+      .send({ anioInicio: updatedYear })
+      .expect(200);
+    expect(updated.body.nombre).toBe(
+      `${String(updatedYear).slice(-2)}/${String(updatedYear + 1).slice(-2)}`,
+    );
+
+    await request(app.getHttpServer())
+      .delete(`/api/campanias/${created.body.id}`)
+      .set('Authorization', `Bearer ${jefeLogin.body.token}`)
+      .expect(200);
+    createdCampaignIds.pop();
+  });
+
+  it('jefe y oficinista administran el catálogo de cultivos usado por trabajos y órdenes', async () => {
+    const jefeLogin = await request(app.getHttpServer())
+      .post('/api/usuarios/auth/login')
+      .send({ usuario: `Jefe Seguridad ${unique}`, password: 'Jefe123' })
+      .expect(201);
+    const officeLogin = await request(app.getHttpServer())
+      .post('/api/usuarios/auth/login')
+      .send({ usuario: `Oficinista Seguridad ${unique}`, password: 'Oficina123' })
+      .expect(201);
+    const operatorLogin = await request(app.getHttpServer())
+      .post('/api/usuarios/auth/login')
+      .send({ usuario: `Operario Seguridad ${unique}`, password: 'Operario123' })
+      .expect(201);
+
+    const existing = await request(app.getHttpServer())
+      .get('/api/cultivos')
+      .set('Authorization', `Bearer ${jefeLogin.body.token}`)
+      .expect(200);
+    expect(existing.body.some((crop: { nombre: string }) => crop.nombre === 'Soja')).toBe(true);
+
+    await request(app.getHttpServer())
+      .post('/api/cultivos')
+      .set('Authorization', `Bearer ${operatorLogin.body.token}`)
+      .send({ nombre: `Cultivo no autorizado ${unique}` })
+      .expect(403);
+
+    const created = await request(app.getHttpServer())
+      .post('/api/cultivos')
+      .set('Authorization', `Bearer ${jefeLogin.body.token}`)
+      .send({ nombre: `Cultivo especial ${unique}` })
+      .expect(201);
+    createdCropIds.push(created.body.id);
+    await request(app.getHttpServer())
+      .post('/api/cultivos')
+      .set('Authorization', `Bearer ${officeLogin.body.token}`)
+      .send({ nombre: ` cultivo especial ${unique} ` })
+      .expect(409);
+
+    const listAfterCreate = await request(app.getHttpServer())
+      .get('/api/cultivos')
+      .set('Authorization', `Bearer ${officeLogin.body.token}`)
+      .expect(200);
+    expect(listAfterCreate.body.some((crop: { id: number }) => crop.id === created.body.id)).toBe(true);
+
+    const updated = await request(app.getHttpServer())
+      .patch(`/api/cultivos/${created.body.id}`)
+      .set('Authorization', `Bearer ${officeLogin.body.token}`)
+      .send({ nombre: `Cultivo actualizado ${unique}` })
+      .expect(200);
+    expect(updated.body.nombre).toBe(`Cultivo actualizado ${unique}`);
+
+    const job = await request(app.getHttpServer())
+      .post('/api/trabajos')
+      .set('Authorization', `Bearer ${jefeLogin.body.token}`)
+      .send({
+        cliente: `Cliente cultivo ${unique}`,
+        has: 7,
+        tipoCultivo: updated.body.nombre,
+        categoriaAplicacion: 'Herbicida',
+        productos: 'Entrega en campo',
+        riesgoAledano: 'No especificado',
+        tipoTrabajo: 'Siembra terrestre',
+      })
+      .expect(201);
+    createdJobIds.push(job.body.id);
+
+    const workOrder = await request(app.getHttpServer())
+      .post('/api/ordenes-trabajo')
+      .set('Authorization', `Bearer ${operatorLogin.body.token}`)
+      .send({
+        cliente: `Cliente orden cultivo ${unique}`,
+        operadorId: operarioId,
+        tipoAplicacion: 'Herbicida',
+        cultivo: updated.body.nombre,
+        hectareas: 7,
+      })
+      .expect(201);
+    createdWorkOrderIds.push(workOrder.body.id);
+
+    await request(app.getHttpServer())
+      .delete(`/api/cultivos/${created.body.id}`)
+      .set('Authorization', `Bearer ${jefeLogin.body.token}`)
+      .expect(409);
+
+    const cropAfterReference = await app.get(PrismaService).cultivo.findUniqueOrThrow({
+      where: { id: created.body.id },
+    });
+    expect(cropAfterReference.nombre).toBe(updated.body.nombre);
   });
 
   it('un operario puede crear órdenes sin alterar operador ni acceder a revisión', async () => {
@@ -677,6 +932,88 @@ describe('Seguridad empresarial (e2e)', () => {
       .set('Authorization', `Bearer ${jefeLogin.body.token}`)
       .send({ rol: 'OPERARIO' })
       .expect(403);
+  });
+
+  it('un jefe elimina perfiles del personal conservando trabajos, órdenes e historial', async () => {
+    const jefeLogin = await request(app.getHttpServer())
+      .post('/api/usuarios/auth/login')
+      .send({ usuario: `Jefe Seguridad ${unique}`, password: 'Jefe123' })
+      .expect(201);
+    const authorization = `Bearer ${jefeLogin.body.token}`;
+
+    await request(app.getHttpServer())
+      .delete(`/api/usuarios/${adminId}`)
+      .set('Authorization', authorization)
+      .expect(403);
+    await request(app.getHttpServer())
+      .delete(`/api/usuarios/${jefeId}`)
+      .set('Authorization', authorization)
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .patch(`/api/usuarios/${operarioId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ activo: true })
+      .expect(200);
+    const operatorLogin = await request(app.getHttpServer())
+      .post('/api/usuarios/auth/login')
+      .send({ usuario: `Operario Seguridad ${unique}`, password: 'Operario123' })
+      .expect(201);
+
+    for (const id of [oficinistaId, encargadoId, operarioId]) {
+      const deleted = await request(app.getHttpServer())
+        .delete(`/api/usuarios/${id}`)
+        .set('Authorization', authorization)
+        .expect(200);
+      expect(deleted.body).toMatchObject({ deleted: true, archived: true, id });
+    }
+
+    await request(app.getHttpServer())
+      .get('/api/trabajos')
+      .set('Authorization', `Bearer ${operatorLogin.body.token}`)
+      .expect(401);
+    await request(app.getHttpServer())
+      .post('/api/usuarios/auth/login')
+      .send({ usuario: `Operario Seguridad ${unique}`, password: 'Operario123' })
+      .expect(401);
+
+    const jefeUsers = await request(app.getHttpServer())
+      .get('/api/usuarios')
+      .set('Authorization', authorization)
+      .expect(200);
+    expect(jefeUsers.body.some((user: { id: number }) => user.id === operarioId)).toBe(false);
+
+    const storedUser = await app.get(PrismaService).usuario.findUniqueOrThrow({
+      where: { id: operarioId },
+      select: { activo: true, perfil_eliminado: true },
+    });
+    expect(storedUser).toEqual({ activo: false, perfil_eliminado: true });
+
+    const preservedJobs = await request(app.getHttpServer())
+      .get('/api/trabajos')
+      .set('Authorization', authorization)
+      .expect(200);
+    const attributedJob = preservedJobs.body.find(
+      (job: { cliente_nombre: string }) =>
+        job.cliente_nombre === `Cliente Trabajo Automatico ${unique}`,
+    );
+    expect(attributedJob).toMatchObject({
+      estado_orden: { nombre: 'Realizado' },
+      usuario_orden_aceptada_por_idTousuario: {
+        nombre: `Operario Seguridad ${unique}`,
+      },
+    });
+
+    const attributedOrder = await request(app.getHttpServer())
+      .get('/api/ordenes-trabajo/historial')
+      .set('Authorization', authorization)
+      .query({ cliente: `Cliente Trabajo Automatico ${unique}` })
+      .expect(200);
+    expect(attributedOrder.body).toHaveLength(1);
+    expect(attributedOrder.body[0]).toMatchObject({
+      cliente: `Cliente Trabajo Automatico ${unique}`,
+      operador: `Operario Seguridad ${unique}`,
+    });
   });
 
   afterAll(async () => {

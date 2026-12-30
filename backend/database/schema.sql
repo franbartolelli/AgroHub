@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS usuario (
   foto_perfil text,
   password text NOT NULL,
   activo boolean NOT NULL DEFAULT true,
+  perfil_eliminado boolean NOT NULL DEFAULT false,
   creado_por_id int REFERENCES usuario,
   modificado_por_id int REFERENCES usuario,
   creado_en timestamptz NOT NULL DEFAULT now(),
@@ -40,6 +41,16 @@ CREATE TABLE IF NOT EXISTS cliente_asociado (
 
 CREATE INDEX IF NOT EXISTS cliente_asociado_cliente_id_idx
   ON cliente_asociado (cliente_id);
+
+CREATE TABLE IF NOT EXISTS campania (
+  id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  anio_inicio int NOT NULL UNIQUE CHECK (anio_inicio BETWEEN 2000 AND 9998),
+  nombre text NOT NULL UNIQUE,
+  fecha_inicio date NOT NULL,
+  fecha_fin date NOT NULL,
+  CHECK (EXTRACT(MONTH FROM fecha_inicio) = 5 AND EXTRACT(DAY FROM fecha_inicio) = 1),
+  CHECK (EXTRACT(MONTH FROM fecha_fin) = 4 AND EXTRACT(DAY FROM fecha_fin) = 30)
+);
 
 CREATE TABLE IF NOT EXISTS proveedor (
   id int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -202,7 +213,7 @@ VALUES ('Herbicida'), ('Graminicida'), ('Insecticida'), ('Fungicida'), ('Fertili
 ON CONFLICT DO NOTHING;
 
 INSERT INTO cultivo (nombre)
-VALUES ('Barbecho'), ('Soja'), ('Maíz'), ('Trigo'), ('Otro')
+VALUES ('Barbecho'), ('Soja'), ('Maíz'), ('Maiz'), ('Trigo'), ('Sorgo'), ('Girasol'), ('Otro')
 ON CONFLICT DO NOTHING;
 
 COMMIT;

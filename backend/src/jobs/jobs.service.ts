@@ -25,7 +25,6 @@ export interface UpdateJobStatusDto {
   estado: 'PENDIENTE' | 'REALIZADO';
 }
 
-const CULTIVOS = ['Soja', 'Trigo', 'Maiz', 'Sorgo', 'Girasol'];
 const CATEGORIAS = [
   'Pre-emergente',
   'Post-emergente',
@@ -77,13 +76,6 @@ export class JobsService implements OnModuleInit {
         create: { nombre },
       });
     }
-    for (const nombre of CULTIVOS) {
-      await this.prisma.cultivo.upsert({
-        where: { nombre },
-        update: {},
-        create: { nombre },
-      });
-    }
     for (const nombre of CATEGORIAS) {
       await this.prisma.tipo_aplicacion.upsert({
         where: { nombre },
@@ -114,7 +106,10 @@ export class JobsService implements OnModuleInit {
     ) {
       throw new BadRequestException('Seleccione una categoría');
     }
-    if (dto.tipoCultivo && !CULTIVOS.includes(dto.tipoCultivo)) {
+    if (
+      dto.tipoCultivo !== undefined &&
+      (typeof dto.tipoCultivo !== 'string' || !dto.tipoCultivo.trim() || dto.tipoCultivo.length > 100)
+    ) {
       throw new BadRequestException('Tipo de cultivo inválido');
     }
     if (dto.categoriaAplicacion && !CATEGORIAS.includes(dto.categoriaAplicacion)) {
@@ -164,6 +159,7 @@ export class JobsService implements OnModuleInit {
       this.prisma.estado_orden.findUnique({ where: { nombre: 'Pendiente' } }),
       this.prisma.equipo.findFirst({ where: { nombre: 'Sin asignar' } }),
     ]);
+    if (!cultivo) throw new BadRequestException('Tipo de cultivo inválido');
     if (!cliente || !cultivo || !categoria || !estado) {
       throw new BadRequestException('No se pudieron preparar los datos del trabajo');
     }
@@ -199,13 +195,13 @@ export class JobsService implements OnModuleInit {
     const job = await this.prisma.orden.findUnique({ where: { id } });
     if (!job) throw new NotFoundException(`Trabajo ${id} no encontrado`);
     await this.ensureReferenceData();
-    const cultivo = dto.tipoCultivo
+    const cultivo = dto.tipoCultivo !== undefined
       ? await this.prisma.cultivo.findUnique({ where: { nombre: dto.tipoCultivo } })
       : null;
     const categoria = dto.categoriaAplicacion
       ? await this.prisma.tipo_aplicacion.findUnique({ where: { nombre: dto.categoriaAplicacion } })
       : null;
-    if (dto.tipoCultivo && !cultivo) throw new BadRequestException('Cultivo inválido');
+    if (dto.tipoCultivo !== undefined && !cultivo) throw new BadRequestException('Cultivo inválido');
     if (dto.categoriaAplicacion && !categoria) throw new BadRequestException('Categoría inválida');
     return this.prisma.orden.update({
       where: { id },

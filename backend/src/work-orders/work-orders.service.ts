@@ -37,9 +37,9 @@ export interface WorkOrderHistoryFilters {
   hasta?: string;
   cliente?: string;
   operario?: string;
+  campaniaId?: string;
 }
 
-const CULTIVOS = ['Soja', 'Trigo', 'Maiz', 'Sorgo', 'Girasol'];
 const TIPOS_APLICACION = [
   'Pre-emergente',
   'Post-emergente',
@@ -83,8 +83,38 @@ export class WorkOrdersService {
 
     const normalizedClient = this.normalizeFilter(filters.cliente, 'cliente');
     const normalizedOperator = this.normalizeFilter(filters.operario, 'operario');
+    let campaignFilter = {};
+    if (filters.campaniaId !== undefined && filters.campaniaId !== '') {
+      const campaignId = Number(filters.campaniaId);
+      if (!Number.isSafeInteger(campaignId) || campaignId < 1) {
+        throw new BadRequestException('La campaña seleccionada no es válida');
+      }
+      const campaign = await this.prisma.campania.findUnique({
+        where: { id: campaignId },
+        select: { anio_inicio: true },
+      });
+      if (!campaign) throw new NotFoundException('La campaña seleccionada no existe');
+      const start = new Date(Date.UTC(campaign.anio_inicio, 4, 1));
+      const end = new Date(Date.UTC(campaign.anio_inicio + 1, 4, 1));
+      campaignFilter = {
+        OR: [
+          {
+            trabajo_id: null,
+            creada_en: { gte: start, lt: end },
+          },
+          {
+            trabajo: {
+              is: {
+                fecha_aplicacion: { gte: start, lt: end },
+              },
+            },
+          },
+        ],
+      };
+    }
     const orders = await this.prisma.orden_trabajo.findMany({
       where: {
+        ...campaignFilter,
         ...(from || to
           ? {
               creada_en: {
@@ -148,6 +178,7 @@ export class WorkOrdersService {
       'equipoId',
     ], user.id);
     this.validateCreate(dto);
+    await this.validateCrop(dto.cultivo);
     if (dto.equipoId !== undefined && dto.equipoId !== null) {
       throw new BadRequestException('No hay equipos disponibles para seleccionar');
     }
@@ -206,7 +237,7 @@ export class WorkOrdersService {
       'equipoId',
       'estado',
     ], user.id);
-    this.validateReview(dto);
+    await this.validateReview(dto);
 
     const updated = await this.prisma.orden_trabajo.update({
       where: { id },
@@ -248,7 +279,6 @@ export class WorkOrdersService {
       throw new BadRequestException('Seleccione un operador válido');
     }
     this.validateApplication(dto.tipoAplicacion);
-    this.validateCrop(dto.cultivo);
     this.validateHectares(dto.hectareas);
     this.validateText(dto.ubicacion, 'La ubicación', 500);
     this.validateText(dto.observaciones, 'Las observaciones', 2000);
@@ -308,13 +338,13 @@ export class WorkOrdersService {
     throw new BadRequestException('La solicitud contiene campos no permitidos');
   }
 
-  private validateReview(dto: ReviewWorkOrderDto) {
+  private async validateReview(dto: ReviewWorkOrderDto) {
     if (!dto || typeof dto !== 'object') {
       throw new BadRequestException('Los datos de revisión son obligatorios');
     }
     if (dto.cliente !== undefined) this.validateText(dto.cliente, 'El cliente', 200, true);
     if (dto.tipoAplicacion !== undefined) this.validateApplication(dto.tipoAplicacion);
-    if (dto.cultivo !== undefined) this.validateCrop(dto.cultivo);
+    if (dto.cultivo !== undefined) await this.validateCrop(dto.cultivo);
     if (dto.hectareas !== undefined) this.validateHectares(dto.hectareas);
     if (dto.ubicacion !== undefined) this.validateText(dto.ubicacion, 'La ubicación', 500);
     if (dto.observaciones !== undefined) {
@@ -349,8 +379,12 @@ export class WorkOrdersService {
     }
   }
 
-  private validateCrop(value: string) {
-    if (!CULTIVOS.includes(value)) {
+  private async validateCrop(value: string) {
+    if (
+      typeof value !== 'string' ||
+      !value.trim() ||
+      !(await this.prisma.cultivo.findUnique({ where: { nombre: value }, select: { id: true } }))
+    ) {
       throw new BadRequestException('Tipo de cultivo inválido');
     }
   }

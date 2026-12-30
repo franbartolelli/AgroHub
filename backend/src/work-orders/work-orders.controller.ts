@@ -37,12 +37,14 @@ export class WorkOrdersController {
     @Query('hasta') hasta?: string,
     @Query('cliente') cliente?: string,
     @Query('operario') operario?: string,
+    @Query('campaniaId') campaniaId?: string,
   ) {
     return this.workOrdersService.findHistory(authorization, {
       desde,
       hasta,
       cliente,
       operario,
+      campaniaId,
     });
   }
 

@@ -124,7 +124,7 @@ export class UsersController {
 
   @Delete(':id')
   @UseGuards(AuthGuard, RolesGuard)
-  @Roles('ADMIN')
+  @Roles('ADMIN', 'JEFE')
   async remove(
     @Param('id', ParseIntPipe) id: number,
     @Headers('authorization') authorization: string | undefined,

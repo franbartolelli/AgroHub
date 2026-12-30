@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { ChangeEvent, FormEvent } from 'react'
 import './App.css'
+import Campaigns from './Campaigns'
 import Clients from './Clients'
+import Crops from './Crops'
 import DropdownSelect from './DropdownSelect'
 import WorkOrders from './WorkOrders'
 
@@ -16,6 +18,7 @@ type Usuario = {
   rol: Rol
   foto_perfil: string | null
   activo: boolean
+  perfil_eliminado: boolean
 }
 
 type UsuarioForm = {
@@ -285,7 +288,6 @@ type TrabajoForm = {
   tipoTrabajo: string
 }
 
-const CULTIVOS = ['Soja', 'Trigo', 'Maiz', 'Sorgo', 'Girasol']
 const CATEGORIAS = [
   'Pre-emergente',
   'Post-emergente',
@@ -338,8 +340,9 @@ function WorkJobs({
   const [jobModalOpen, setJobModalOpen] = useState(false)
   const [tab, setTab] = useState<'pendientes' | 'realizados' | 'todos'>('pendientes')
   const [usuariosActivos, setUsuariosActivos] = useState<Usuario[]>([])
+  const [cultivos, setCultivos] = useState<Array<{ id: number; nombre: string }>>([])
   const [section, setSection] = useState<
-    'dashboard' | 'trabajos' | 'usuarios' | 'ordenes' | 'clientes' | 'crear-orden'
+    'dashboard' | 'trabajos' | 'usuarios' | 'ordenes' | 'clientes' | 'campanias' | 'cultivos' | 'crear-orden'
   >(
     usuario?.rol === 'JEFE' ? 'dashboard' : 'trabajos',
   )
@@ -366,6 +369,37 @@ function WorkJobs({
   useEffect(() => {
     void loadTrabajos()
   }, [])
+
+  useEffect(() => {
+    let active = true
+    async function loadCultivos() {
+      try {
+        const response = await fetch('/api/cultivos', {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        if (!response.ok) throw new Error(await readError(response))
+        const options = await response.json() as Array<{ id: number; nombre: string }>
+        if (!active) return
+        setCultivos(options)
+        if (options.length) {
+          setForm((current) => ({
+            ...current,
+            tipoCultivo: options.some((crop) => crop.nombre === current.tipoCultivo)
+              ? current.tipoCultivo
+              : options[0].nombre,
+          }))
+        }
+      } catch (err) {
+        if (active) {
+          setError(err instanceof Error ? err.message : 'No se pudieron cargar los cultivos')
+        }
+      }
+    }
+    void loadCultivos()
+    return () => {
+      active = false
+    }
+  }, [token])
 
   useEffect(() => {
     if (usuario?.rol !== 'JEFE') return
@@ -396,7 +430,10 @@ function WorkJobs({
 
   function startCreate() {
     setEditingId(null)
-    setForm(EMPTY_TRABAJO)
+    setForm({
+      ...EMPTY_TRABAJO,
+      tipoCultivo: cultivos[0]?.nombre ?? '',
+    })
     setJobModalOpen(false)
     setError('')
   }
@@ -499,6 +536,10 @@ function WorkJobs({
           <h1>
             {section === 'clientes'
               ? 'Clientes'
+              : section === 'campanias'
+                ? 'Campañas'
+              : section === 'cultivos'
+                ? 'Cultivos'
               : section === 'ordenes' || section === 'crear-orden'
               ? 'Órdenes de trabajo'
               : isJefe
@@ -543,6 +584,20 @@ function WorkJobs({
           >
             Clientes
           </button>
+          <button
+            className={section === 'campanias' ? 'section-tab active' : 'section-tab'}
+            type="button"
+            onClick={() => setSection('campanias')}
+          >
+            Campañas
+          </button>
+          <button
+            className={section === 'cultivos' ? 'section-tab active' : 'section-tab'}
+            type="button"
+            onClick={() => setSection('cultivos')}
+          >
+            Cultivos
+          </button>
           {isJefe && (
             <button
               className={section === 'usuarios' ? 'section-tab active' : 'section-tab'}
@@ -580,7 +635,7 @@ function WorkJobs({
           token={token}
           onLogout={onLogout}
           allowedRoles={['OPERARIO', 'OFICINISTA', 'ENCARGADO']}
-          canDelete={false}
+          canDelete
           hideTopbar
         />
       )}
@@ -716,6 +771,8 @@ function WorkJobs({
         />
       )}
       {section === 'clientes' && canReviewOrders && <Clients token={token} />}
+      {section === 'campanias' && canReviewOrders && <Campaigns token={token} />}
+      {section === 'cultivos' && canReviewOrders && <Crops token={token} />}
       {jobModalOpen && canCreate && (
         <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
           if (event.target === event.currentTarget) startCreate()
@@ -752,7 +809,7 @@ function WorkJobs({
                 Tipo de cultivo
                 <DropdownSelect
                   value={form.tipoCultivo}
-                  options={CULTIVOS.map((value) => ({ value, label: value }))}
+                  options={cultivos.map(({ nombre }) => ({ value: nombre, label: nombre }))}
                   onChange={(tipoCultivo) => setForm({ ...form, tipoCultivo })}
                 />
               </label>
@@ -1158,7 +1215,9 @@ function UserAdmin({
   }
 
   async function removeUsuario(item: Usuario) {
-    if (!window.confirm(`¿Eliminar al usuario "${item.nombre}"?`)) return
+    if (!window.confirm(
+      `¿Eliminar el perfil de "${item.nombre}"? Se cerrará su acceso y desaparecerá del listado, pero sus trabajos, órdenes e historial se conservarán.`,
+    )) return
     try {
       const response = await fetch(`/api/usuarios/${item.id}`, {
         method: 'DELETE',
@@ -1242,16 +1301,22 @@ function UserAdmin({
                       <td><strong>{item.nombre}</strong></td>
                       <td>{item.cuit}</td>
                       <td><span className="role">{item.rol}</span></td>
-                      <td><span className={item.activo ? 'status done' : 'status pending'}>{item.activo ? 'Activo' : 'Inactivo'}</span></td>
+                      <td>
+                        <span className={item.perfil_eliminado ? 'status rejected' : item.activo ? 'status done' : 'status pending'}>
+                          {item.perfil_eliminado ? 'Perfil eliminado' : item.activo ? 'Activo' : 'Inactivo'}
+                        </span>
+                      </td>
                       <td>{item.fecha_inicio_actividad?.slice(0, 10) || '-'}</td>
                       <td>
                         <div className="row-actions">
-                          <button className="button small" type="button" onClick={() => startEdit(item)}>
-                            Modificar
-                          </button>
-                          {canDelete && (
+                          {!item.perfil_eliminado && (
+                            <button className="button small" type="button" onClick={() => startEdit(item)}>
+                              Modificar
+                            </button>
+                          )}
+                          {canDelete && !item.perfil_eliminado && (
                             <button className="button small danger" type="button" onClick={() => void removeUsuario(item)}>
-                              Eliminar
+                              Eliminar perfil
                             </button>
                           )}
                         </div>
